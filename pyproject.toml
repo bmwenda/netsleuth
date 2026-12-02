@@ -9,3 +9,7 @@ dependencies = [
     "pyfiglet>=1.0.4",
     "rich>=15.0.0",
 ]
+[project.scripts]
+netsleuth = "netsleuth.commands.cli:main"
+[tool.uv]
+package = true

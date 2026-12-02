@@ -1,8 +1,8 @@
 """
 Usage:
-    netsleuth.py info <capture.pcap>
-    netsleuth.py --version
-    netsleuth.py ( -h | --help)
+    netsleuth info <capture.pcap>
+    netsleuth --version
+    netsleuth ( -h | --help)
 
 Options:
     -h --help   Show this screen
@@ -16,7 +16,7 @@ from rich.console import Console, Group
 from rich.panel import Panel
 from rich.text import Text
 
-if __name__ == '__main__':
+def main():
     banner = Text(Figlet(font="ansi_shadow").renderText("Netsleuth"), style="bold bright_green")
     tagline = Text("A network analyser", style="bold bright_cyan")
     content = Group(Align.center(banner), Align.center(tagline))
