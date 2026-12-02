@@ -9,6 +9,7 @@ dependencies = [
     "mypy>=2.4.1",
     "pyfiglet>=1.0.4",
     "rich>=15.0.0",
+    "scapy>=2.8.0",
 ]
 
 [project.scripts]
@@ -24,4 +25,3 @@ ignore_missing_imports = true
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["netsleuth*"]
-

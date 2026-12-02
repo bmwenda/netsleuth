@@ -46,4 +46,5 @@ def info(capture_file: str) -> None:
         console.print(f"File not found: {path}", style='bold red')
         raise SystemExit(2)
 
-    return Metadata(capture_file).pcap_summary()
+    with console.status(f"[bold cyan] retrieving {path.name} metadata...[/]", spinner='dots'):
+        return Metadata(capture_file).pcap_summary()
