@@ -1,6 +1,6 @@
-class Ingestion():
-    def __init__(self, capture) -> None:
-        self.capture = capture
+class Metadata():
+    def __init__(self, pcap_file) -> None:
+        self.capture = pcap_file
 
-    def validate(self):
-        pass
+    def pcap_summary(self) -> None:
+        print("Analysing pcap metadata")

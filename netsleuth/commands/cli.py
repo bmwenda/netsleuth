@@ -5,22 +5,45 @@ Usage:
     netsleuth ( -h | --help)
 
 Options:
+    info        Get capture file summary and metadata
     -h --help   Show this screen
     --version   Show version
 """
 
 from docopt import docopt
+from pathlib import Path
 from pyfiglet import Figlet
 from rich.align import Align
 from rich.console import Console, Group
 from rich.panel import Panel
 from rich.text import Text
+from typing import Any, Dict
 
-def main():
+from netsleuth.ingestion.metadata import Metadata
+
+def main() -> Any:
     banner = Text(Figlet(font="ansi_shadow").renderText("Netsleuth"), style="bold bright_green")
     tagline = Text("A network analyser", style="bold bright_cyan")
     content = Group(Align.center(banner), Align.center(tagline))
     Console().print(Panel.fit(content, border_style="bright_cyan", padding=(1, 2)))
 
     args = docopt(__doc__, version='Netsleuth 0.1.0')
-    print(args)
+    return dispatch(args)
+
+def dispatch(args: Dict) -> None:
+    if args['info']:
+        return info(args['<capture.pcap>'])
+
+def info(capture_file: str) -> None:
+    path = Path(capture_file).expanduser()
+    console = Console()
+
+    if path.suffix.lower() != '.pcap':
+        console.print(f"Use a pcap file: {path}", style='bold red')
+        raise SystemExit(2)
+
+    if not path.exists():
+        console.print(f"File not found: {path}", style='bold red')
+        raise SystemExit(2)
+
+    return Metadata(capture_file).pcap_summary()
