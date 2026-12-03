@@ -14,11 +14,11 @@ class Metadata():
     TOP_K_PORTS = 10
     SUMMARY_OUTPUT_FILE = './tmp/summary.txt'
 
-    def __init__(self, pcap_file: str, opts={}) -> None:
-        self.capture = pcap_file
-        self.opts = opts
+    def __init__(self, args={}) -> None:
+        self.capture = args['<capture.pcap>']
+        self.args = args
 
-    def pcap_summary(self) -> None:
+    def pcap_summary(self) -> str:
         summary = f"""
         Number of packets:  {self.total_packets():,}
         {self.protocol_distribution()}
@@ -26,13 +26,13 @@ class Metadata():
         {self.busiest_ports()}
         Packet sizes over duration: {self.packet_sizes()}
         """
-        console = Console()
-        console.print(summary, style='bold green')
 
-        if self.opts['-o']:
-            out_file = self.opts['FILE'] or self.SUMMARY_OUTPUT_FILE
+        if self.args['-o']:
+            out_file = self.args['FILE'] or self.SUMMARY_OUTPUT_FILE
             with open(out_file, 'w', encoding='utf-8') as f:
                 f.write(summary.rstrip())
+
+        return summary
 
     def total_packets(self) -> int:
         total = 0

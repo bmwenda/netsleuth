@@ -1,11 +1,14 @@
 """
 Usage:
     netsleuth info <capture.pcap> [-o FILE]
+    netsleuth analyse tcp <capture.pcap>
+    netsleuth analyse pkt_sizes <capture.pcap>
     netsleuth --version
     netsleuth ( -h | --help)
 
 Options:
     info        Get capture file summary and metadata
+    analyse tcp Analyse tcp flags
     -o          Output file [default: tmp/summary.txt]
     -h --help   Show this screen
     --version   Show version
@@ -20,7 +23,11 @@ from rich.panel import Panel
 from rich.text import Text
 from typing import Any, Dict
 
+from netsleuth.detectors.detector import Detector
 from netsleuth.ingestion.metadata import Metadata
+from netsleuth.utils.console_print import console_success
+
+console = Console()
 
 def main() -> Any:
     banner = Text(Figlet(font="ansi_shadow").renderText("Netsleuth"), style="bold bright_green")
@@ -32,13 +39,34 @@ def main() -> Any:
     return dispatch(args)
 
 def dispatch(args: Dict) -> None:
+    capture_file = args['<capture.pcap>']
+    if capture_file:
+        validate_file(capture_file)
+
     if args['info']:
         return info(args)
+    elif args['analyse'] and args['tcp']:
+        return tcp_scan(args)
+    elif args['pkt_sizes']:
+        return pkt_sizes_scan(args)
 
 def info(args: Dict) -> None:
-    capture_file = args['<capture.pcap>']
-    path = Path(capture_file).expanduser()
-    console = Console()
+    with console.status(f"[bold cyan] retrieving metadata...[/]", spinner='dots'):
+        summary = Metadata(args).pcap_summary()
+    console_success(summary)
+
+def tcp_scan(args: Dict) -> None:
+    with console.status(f"[bold cyan] scanning tcp flags...[/]", spinner='dots'):
+        summary = Detector(args).tcp_flags_scan()
+    console_success(summary)
+
+def pkt_sizes_scan(args: Dict) -> None:
+    with console.status(f"[bold cyan] scanning packet sizes...[/]", spinner='dots'):
+        summary = Detector(args).unusual_pkt_sizes()
+    console_success(summary)
+
+def validate_file(file):
+    path = Path(file).expanduser()
 
     if path.suffix.lower() != '.pcap':
         console.print(f"Use a pcap file: {path}", style='bold red')
@@ -47,6 +75,3 @@ def info(args: Dict) -> None:
     if not path.exists():
         console.print(f"File not found: {path}", style='bold red')
         raise SystemExit(2)
-
-    with console.status(f"[bold cyan] retrieving {path.name} metadata...[/]", spinner='dots'):
-        return Metadata(capture_file, args).pcap_summary()
