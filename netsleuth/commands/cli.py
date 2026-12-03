@@ -1,11 +1,12 @@
 """
 Usage:
-    netsleuth info <capture.pcap>
+    netsleuth info <capture.pcap> [-o FILE]
     netsleuth --version
     netsleuth ( -h | --help)
 
 Options:
     info        Get capture file summary and metadata
+    -o          Output file [default: tmp/summary.txt]
     -h --help   Show this screen
     --version   Show version
 """
@@ -32,9 +33,10 @@ def main() -> Any:
 
 def dispatch(args: Dict) -> None:
     if args['info']:
-        return info(args['<capture.pcap>'])
+        return info(args)
 
-def info(capture_file: str) -> None:
+def info(args: Dict) -> None:
+    capture_file = args['<capture.pcap>']
     path = Path(capture_file).expanduser()
     console = Console()
 
@@ -47,4 +49,4 @@ def info(capture_file: str) -> None:
         raise SystemExit(2)
 
     with console.status(f"[bold cyan] retrieving {path.name} metadata...[/]", spinner='dots'):
-        return Metadata(capture_file).pcap_summary()
+        return Metadata(capture_file, args).pcap_summary()

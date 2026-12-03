@@ -12,9 +12,11 @@ class Metadata():
     PACKET_SIZES_OUTFILE = './tmp/packet_sizes.csv'
     TOP_K_SERVERS = 5
     TOP_K_PORTS = 10
+    SUMMARY_OUTPUT_FILE = './tmp/summary.txt'
 
-    def __init__(self, pcap_file) -> None:
+    def __init__(self, pcap_file: str, opts={}) -> None:
         self.capture = pcap_file
+        self.opts = opts
 
     def pcap_summary(self) -> None:
         summary = f"""
@@ -26,6 +28,11 @@ class Metadata():
         """
         console = Console()
         console.print(summary, style='bold green')
+
+        if self.opts['-o']:
+            out_file = self.opts['FILE'] or self.SUMMARY_OUTPUT_FILE
+            with open(out_file, 'w', encoding='utf-8') as f:
+                f.write(summary.rstrip())
 
     def total_packets(self) -> int:
         total = 0
