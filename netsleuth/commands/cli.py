@@ -1,17 +1,20 @@
 """
 Usage:
     netsleuth info <capture.pcap> [-o FILE]
-    netsleuth analyse tcp <capture.pcap>
-    netsleuth analyse pkt_sizes <capture.pcap>
+    netsleuth detect tcp_flags <capture.pcap>
+    netsleuth detect pkt_sizes <capture.pcap>
+    netsleuth detect rpt_conns <capture.pcap>
     netsleuth --version
     netsleuth ( -h | --help)
 
 Options:
-    info        Get capture file summary and metadata
-    analyse tcp Analyse tcp flags
-    -o          Output file [default: tmp/summary.txt]
-    -h --help   Show this screen
-    --version   Show version
+    info                Get capture file summary and metadata
+    analyse tcp         Analyse tcp flags
+    analyse pkt_sizes   Analyse packet sizes for anomalies
+    analyse rpt_conns   Check for repeated connection attempts
+    -o                  Output file [default: tmp/summary.txt]
+    -h --help           Show this screen
+    --version           Show version
 """
 
 from docopt import docopt
@@ -45,10 +48,12 @@ def dispatch(args: Dict) -> None:
 
     if args['info']:
         return info(args)
-    elif args['analyse'] and args['tcp']:
+    elif args['tcp_flags']:
         return tcp_scan(args)
     elif args['pkt_sizes']:
         return pkt_sizes_scan(args)
+    elif args['rpt_conns']:
+        return rpt_conns_scan(args)
 
 def info(args: Dict) -> None:
     with console.status(f"[bold cyan] retrieving metadata...[/]", spinner='dots'):
@@ -63,6 +68,11 @@ def tcp_scan(args: Dict) -> None:
 def pkt_sizes_scan(args: Dict) -> None:
     with console.status(f"[bold cyan] scanning packet sizes...[/]", spinner='dots'):
         summary = Detector(args).unusual_pkt_sizes()
+    console_success(summary)
+
+def rpt_conns_scan(args: Dict) -> None:
+    with console.status(f"[bold cyan] scanning for repeated connections...[/]", spinner='dots'):
+        summary = Detector(args).repeated_connections()
     console_success(summary)
 
 def validate_file(file):
