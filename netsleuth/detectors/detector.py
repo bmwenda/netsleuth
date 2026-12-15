@@ -1,9 +1,7 @@
 from collections import defaultdict
 
-from rich.console import Console
 from scapy.all import rdpcap
 
-from netsleuth.utils.console_print import console_success
 from netsleuth.utils.iso_timestamp import iso_ts_from_packet
 from netsleuth.utils.logger import log
 
@@ -12,9 +10,15 @@ class Detector():
     TCP_SCAN_LOG = 'tmp/suspicious_tcp_flags.log'
     UNUSUAL_PKT_SIZES_LOG = 'tmp/unusual_packet_sizes.log'
     REPEATED_CONNS_LOG = 'tmp/repeated_connections.log'
+    BOTNET_LOG = 'tmp/botnet.log'
+    BUSY_IP_LOG = 'tmp/busy_ips.log'
+
     MAX_BYTES = 1500
     MIN_BYTES = 40
     CONNS_THRESHOLD = 5
+    TIMESPAN_THRESHOLD = 0.5
+    TRAFFIC_SIZE_THRESHOLD = 50
+    UNIQUE_IP_THRESHOLD = 5
 
     def __init__(self, args={}) -> None:
         self.capture = args['<capture.pcap>']
@@ -109,5 +113,62 @@ class Detector():
 
         summary = f"Total repeated connection attempts detected: {repeated_attempts}"
         summary += f"\nSee log in {self.REPEATED_CONNS_LOG} for analysis"
+
+        return summary
+
+    def busy_ips(self) -> str:
+        """Detect IPs generating high traffic volumes within a short timespan."""
+        ip_traffic = defaultdict(list)
+        busy_count = 0
+        packets = rdpcap(self.capture)
+
+        for packet in packets:
+            if packet.haslayer('IP') and packet.haslayer('TCP'):
+                ip_traffic[packet['IP'].src].append((packet['TCP'].dport, packet['TCP'].time))
+
+        for ip, traffic in ip_traffic.items():
+            traffic_times = [float(timestamp) for _, timestamp in traffic]
+            timespan = max(traffic_times) - min(traffic_times)
+
+            if len(traffic_times) > self.TRAFFIC_SIZE_THRESHOLD and timespan < self.TIMESPAN_THRESHOLD:
+                msg = (
+                    f"IP {ip}, "
+                    f"Traffic size: {len(traffic_times)}, "
+                    f"Timespan: {timespan:.9f} seconds"
+                )
+                log(self.BUSY_IP_LOG, msg)
+                busy_count += 1
+
+        summary = f"Analysis completed, found {busy_count} busy IPs"
+        summary += f"\nSee log in {self.BUSY_IP_LOG} for analysis"
+
+        return summary
+
+    def botnet(self) -> str:
+        """Detect potential coordinated traffic from multiple source IPs."""
+        ip_traffic = defaultdict(list)
+        suspicious_ports = 0
+        packets = rdpcap(self.capture)
+
+        for packet in packets:
+            if packet.haslayer('IP') and packet.haslayer('TCP'):
+                ip_traffic[packet['TCP'].dport].append((packet['IP'].src, packet.time))
+
+        for port, traffic in ip_traffic.items():
+            unique_ips = {ip for ip, _ in traffic}
+            traffic_times = [float(timestamp) for _, timestamp in traffic]
+            timespan = max(traffic_times) - min(traffic_times)
+
+            if len(unique_ips) > self.UNIQUE_IP_THRESHOLD and timespan < self.TIMESPAN_THRESHOLD:
+                msg = (
+                    f"Port {port}, "
+                    f"Unique IP connections: {len(unique_ips)}, "
+                    f"Traffic times: {len(traffic_times)}, Timespan {timespan:.9f} seconds"
+                )
+                log(self.BOTNET_LOG, msg)
+                suspicious_ports += 1
+
+        summary = f"Analysis completed, found {suspicious_ports} ports with potential coordinated traffic"
+        summary += f"\nSee log in {self.BOTNET_LOG} for analysis"
 
         return summary

@@ -5,6 +5,7 @@ description = "A network traffic analysis & intrusion detection system"
 readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [
+    "chardet>=7.7.0",
     "docopt>=0.6.2",
     "mypy>=2.4.1",
     "pyfiglet>=1.0.4",
