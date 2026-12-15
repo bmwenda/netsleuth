@@ -1,26 +1,23 @@
-from typing import Dict
+from typing import Dict, Iterable
 
 import chardet
-from scapy.all import rdpcap
+from scapy.packet import Packet
 
 from netsleuth.utils.iso_timestamp import iso_ts_from_packet
 from netsleuth.utils.logger import log
 
 
 class Analyser():
-    PAYLOAD_LOG = 'tmp/payload_analysis.log'
 
-    def __init__(self, args={}) -> None:
-        self.capture = args['<capture.pcap>']
-        self.args = args
+    def __init__(self, packets: Iterable[Packet]) -> None:
+        self.packets = packets
 
     # TODO: Detect signatures for common payloads with regex
-    def payload_analyser(self) -> str:
-        packets = rdpcap(self.capture)
+    def payload_analyser(self, payload_log_file: str) -> str:
         total = 0
         with_payload = 0
 
-        for i, packet in enumerate(packets):
+        for i, packet in enumerate(self.packets):
             total += 1
 
             if packet.haslayer('IP') and (packet.haslayer('TCP') or packet.haslayer('UDP')):
@@ -44,16 +41,20 @@ class Analyser():
                         encoding = chardet.detect(payload).get('encoding')
                         decoded = payload.decode(encoding) if encoding else payload.decode('utf-8', errors='ignore')
                         msg = f"[{pkt_timestamp}] frame={i} {proto} {src_ip}:{src_port} -> {dst_ip}:{dst_port} payload decoded:\n{decoded}\n"
-                        log(self.PAYLOAD_LOG, msg)
+                        log(payload_log_file, msg)
 
                     except Exception as e:
                         error =  f"[{pkt_timestamp}] frame={i} {proto} {src_ip}:{src_port} -> {dst_ip}:{dst_port} error encoding payload: {e} len={len(payload)}"
-                        log(self.PAYLOAD_LOG, error)
+                        log(payload_log_file, error)
 
         summary = (
         f"Analysis summary: \n"
         f"Total packets: {total:,}, with payload: {with_payload:,} \n"
-        f"See log in {self.PAYLOAD_LOG} for decoded contents"
+        f"See log in {payload_log_file} for decoded contents"
         )
 
+        return summary
+
+    def dns_analyser(self) -> str:
+        summary = ''
         return summary

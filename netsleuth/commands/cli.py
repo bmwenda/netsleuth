@@ -7,6 +7,7 @@ Usage:
     netsleuth detect busy_ips <capture.pcap>
     netsleuth detect botnet <capture.pcap>
     netsleuth analyse payload <capture.pcap>
+    netsleuth analyse dns <capture.pcap>
 
     netsleuth --version
     netsleuth ( -h | --help)
@@ -19,10 +20,18 @@ Options:
     detect botnet       Check for potential botnet traffic
     detect busy_ips     Detect busiest IPs
     analyse payload     Read payload data for malicious activity
+    analyse dns         Read dns data for any suspicious activity
     -o                  Output file [default: tmp/summary.txt]
     -h --help           Show this screen
     --version           Show version
 """
+# TODO: Use a config file (YAML) for defaults
+TCP_SCAN_LOG = 'tmp/reports/suspicious_tcp_flags.log'
+UNUSUAL_PKT_SIZES_LOG = 'tmp/reports/unusual_packet_sizes.log'
+REPEATED_CONNS_LOG = 'tmp/reports/repeated_connections.log'
+BOTNET_LOG = 'tmp/reports/botnet.log'
+BUSY_IP_LOG = 'tmp/reports/busy_ips.log'
+PAYLOAD_LOG = 'tmp/reports/payload_analysis.log'
 
 from docopt import docopt
 from pathlib import Path
@@ -37,6 +46,7 @@ from netsleuth.analysers.analyser import Analyser
 from netsleuth.detectors.detector import Detector
 from netsleuth.ingestion.metadata import Metadata
 from netsleuth.utils.console_print import console_success
+from netsleuth.utils.pcap_reader import read_packets
 
 console = Console()
 
@@ -68,6 +78,8 @@ def dispatch(args: Dict) -> None:
         return botnet_scan(args)
     elif args['payload']:
         return payload_analyse(args)
+    elif args['dns']:
+        return dns_analyse(args)
 
 def info(args: Dict) -> None:
     with console.status(f"[bold cyan] retrieving metadata...[/]", spinner='dots'):
@@ -76,32 +88,44 @@ def info(args: Dict) -> None:
 
 def tcp_scan(args: Dict) -> None:
     with console.status(f"[bold cyan] scanning tcp flags...[/]", spinner='dots'):
-        summary = Detector(args).tcp_flags_scan()
+        packets = read_packets(args['<capture.pcap>'])
+        summary = Detector(packets).tcp_flags_scan(TCP_SCAN_LOG)
     console_success(summary)
 
 def pkt_sizes_scan(args: Dict) -> None:
     with console.status(f"[bold cyan] scanning packet sizes...[/]", spinner='dots'):
-        summary = Detector(args).unusual_pkt_sizes()
+        packets = read_packets(args['<capture.pcap>'])
+        summary = Detector(packets).unusual_pkt_sizes(UNUSUAL_PKT_SIZES_LOG)
     console_success(summary)
 
 def rpt_conns_scan(args: Dict) -> None:
     with console.status(f"[bold cyan] scanning for repeated connections...[/]", spinner='dots'):
-        summary = Detector(args).repeated_connections()
+        packets = read_packets(args['<capture.pcap>'])
+        summary = Detector(packets).repeated_connections(REPEATED_CONNS_LOG)
     console_success(summary)
 
 def busy_ips_scan(args: Dict) -> None:
     with console.status(f"[bold cyan] scanning for busy IPs...[/]", spinner='dots'):
-        summary = Detector(args).busy_ips()
+        packets = read_packets(args['<capture.pcap>'])
+        summary = Detector(packets).busy_ips(BUSY_IP_LOG)
     console_success(summary)
 
 def botnet_scan(args: Dict) -> None:
     with console.status(f"[bold cyan] scanning for potential botnets...[/]", spinner='dots'):
-        summary = Detector(args).botnet()
+        packets = read_packets(args['<capture.pcap>'])
+        summary = Detector(packets).botnet(BOTNET_LOG)
     console_success(summary)
 
 def payload_analyse(args: Dict) -> None:
     with console.status(f"[bold cyan] reading payload...[/]", spinner='dots'):
-        summary = Analyser(args).payload_analyser()
+        packets = read_packets(args['<capture.pcap>'])
+        summary = Analyser(packets).payload_analyser(PAYLOAD_LOG)
+    console_success(summary)
+
+def dns_analyse(args: Dict) -> None:
+    with console.status(f"[bold cyan] analysing dns data...[/]", spinner='dots'):
+        packets = read_packets(args['<capture.pcap>'])
+        summary = Analyser(packets).dns_analyser()
     console_success(summary)
 
 def validate_file(file):

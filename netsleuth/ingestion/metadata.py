@@ -59,9 +59,10 @@ class Metadata():
         return f"saved in {self.PACKET_SIZES_OUTFILE}"
 
     def protocol_distribution(self) -> str:
-        count = Counter()
+        protocols: Counter[str] = Counter()
         total_ip = 0
-        result = {}
+        result = ''
+
         with PcapReader(self.capture) as packets:
             for pkt in packets:
                 if not pkt.haslayer('IP'):
@@ -70,19 +71,19 @@ class Metadata():
                 total_ip += 1
 
                 if pkt.haslayer('TCP'):
-                    count['TCP'] += 1
+                    protocols['TCP'] += 1
                 elif pkt.haslayer('UDP'):
-                    count['UDP'] += 1
+                    protocols['UDP'] += 1
                 elif pkt.haslayer('ICMP'):
-                    count['ICMP'] += 1
+                    protocols['ICMP'] += 1
                 else:
-                    count['other'] += 1
+                    protocols['other'] += 1
 
         formatted_lines = []
         formatted_lines.append("Protocol distribution (IP only):")
 
-        for proto in count.keys():
-            total = count.get(proto, 0)
+        for proto in protocols.keys():
+            total = protocols.get(proto, 0)
             if total_ip > 0:
                 percent = (total / total_ip) * 100
             else:
@@ -95,7 +96,8 @@ class Metadata():
         return result
 
     def busiest_ips(self) -> str:
-        src, dest = Counter(), Counter()
+        src: Counter[str] = Counter()
+        dest: Counter[str] = Counter()
 
         with PcapReader(self.capture) as packets:
             for pkt in packets:
@@ -118,7 +120,7 @@ class Metadata():
         return "\n".join(formatted_lines)
 
     def busiest_ports(self) -> str:
-        dst_ports = Counter()
+        dst_ports: Counter[str] = Counter()
         result = []
         with PcapReader(self.capture) as packets:
             for pkt in packets:

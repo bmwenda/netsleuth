@@ -1,18 +1,13 @@
 from collections import defaultdict
+from typing import Iterator
 
-from scapy.all import rdpcap
+from scapy.packet import Packet
 
 from netsleuth.utils.iso_timestamp import iso_ts_from_packet
 from netsleuth.utils.logger import log
 
 
 class Detector():
-    TCP_SCAN_LOG = 'tmp/suspicious_tcp_flags.log'
-    UNUSUAL_PKT_SIZES_LOG = 'tmp/unusual_packet_sizes.log'
-    REPEATED_CONNS_LOG = 'tmp/repeated_connections.log'
-    BOTNET_LOG = 'tmp/botnet.log'
-    BUSY_IP_LOG = 'tmp/busy_ips.log'
-
     MAX_BYTES = 1500
     MIN_BYTES = 40
     CONNS_THRESHOLD = 5
@@ -20,42 +15,38 @@ class Detector():
     TRAFFIC_SIZE_THRESHOLD = 50
     UNIQUE_IP_THRESHOLD = 5
 
-    def __init__(self, args={}) -> None:
-        self.capture = args['<capture.pcap>']
-        self.args = args
+    def __init__(self, packets: Iterator[Packet]) -> None:
+        self.packets = packets
 
-    def tcp_flags_scan(self) -> str:
+    def tcp_flags_scan(self, tcp_scan_log_file: str) -> str:
         """Detect suspicious TCP flags
         SYN without ACK or FIN without ACK
         """
         suspicious_flags = 0
-        pcap = rdpcap(self.capture)
-
-        for i, packet in enumerate(pcap, start=1):
+        for i, packet in enumerate(self.packets, start=1):
             if packet.haslayer('TCP'):
                 flags = packet['TCP'].flags
 
                 if flags == 0x02: # SYN only
                     time_stamp = iso_ts_from_packet(packet)
                     msg = f"[{time_stamp}] frame={i} SYN without ACK: {packet.summary()}"
-                    log(self.TCP_SCAN_LOG, msg)
+                    log(tcp_scan_log_file, msg)
                     suspicious_flags += 1
                 elif flags == 0x01: # FIN only
                     time_stamp = iso_ts_from_packet(packet)
                     msg = f"[{time_stamp}] frame={i} FIN without ACK: {packet.summary()}"
-                    log(self.TCP_SCAN_LOG, msg)
+                    log(tcp_scan_log_file, msg)
                     suspicious_flags += 1
 
         summary =  f"Total packets with suspicious TCP flags detected: {suspicious_flags}"
-        summary += f"\nSee log in {self.TCP_SCAN_LOG} for analysis"
+        summary += f"\nSee log in {tcp_scan_log_file} for analysis"
 
         return summary
 
-    def unusual_pkt_sizes(self) -> str:
+    def unusual_pkt_sizes(self, unusual_pkt_sizes_log_file: str) -> str:
         unusual_sizes = 0
-        pcap = rdpcap(self.capture)
 
-        for i, packet in enumerate(pcap, start=1):
+        for i, packet in enumerate(self.packets, start=1):
             size = len(packet)
             if size > self.MAX_BYTES or size < self.MIN_BYTES:
                 time_stamp = iso_ts_from_packet(packet)
@@ -63,16 +54,16 @@ class Detector():
                     f"[{time_stamp}] frame={i} "
                     f"Unusual packet size: {size} bytes, Summary: {packet.summary()}"
                 )
-                log(self.UNUSUAL_PKT_SIZES_LOG, msg)
+                log(unusual_pkt_sizes_log_file, msg)
                 unusual_sizes += 1
 
         summary = f"Total unusual packets detected: {unusual_sizes}"
-        summary += f"\nSee log in {self.UNUSUAL_PKT_SIZES_LOG} for analysis"
+        summary += f"\nSee log in {unusual_pkt_sizes_log_file} for analysis"
 
         return summary
 
-    def repeated_connections(self) -> str:
-        stats = defaultdict(lambda: {
+    def repeated_connections(self, repeated_conns_log_file: str) -> str:
+        stats: dict = defaultdict(lambda: {
             'count': 0,
             'first_timestamp': None,
             'last_timestamp': None,
@@ -82,8 +73,7 @@ class Detector():
         repeated_attempts = 0
 
         # Add a key in stats to track (src_ip, dst_ip, port) and connection attempts
-        pcap = rdpcap(self.capture)
-        for i, packet in enumerate(pcap, start=1):
+        for i, packet in enumerate(self.packets, start=1):
             if packet.haslayer('IP') and packet.haslayer('TCP'):
                 src_ip = packet['IP'].src
                 dst_ip = packet['IP'].dst
@@ -108,21 +98,20 @@ class Detector():
                     f"Repeated connection attempts: {src_ip} -> {dst_ip}:{dst_port} "
                     f"({stat['count']} packets)"
                 )
-                log(self.REPEATED_CONNS_LOG, msg)
+                log(repeated_conns_log_file, msg)
                 repeated_attempts += 1
 
         summary = f"Total repeated connection attempts detected: {repeated_attempts}"
-        summary += f"\nSee log in {self.REPEATED_CONNS_LOG} for analysis"
+        summary += f"\nSee log in {repeated_conns_log_file} for analysis"
 
         return summary
 
-    def busy_ips(self) -> str:
+    def busy_ips(self, busy_ip_log_file: str) -> str:
         """Detect IPs generating high traffic volumes within a short timespan."""
         ip_traffic = defaultdict(list)
         busy_count = 0
-        packets = rdpcap(self.capture)
 
-        for packet in packets:
+        for packet in self.packets:
             if packet.haslayer('IP') and packet.haslayer('TCP'):
                 ip_traffic[packet['IP'].src].append((packet['TCP'].dport, packet['TCP'].time))
 
@@ -136,21 +125,20 @@ class Detector():
                     f"Traffic size: {len(traffic_times)}, "
                     f"Timespan: {timespan:.9f} seconds"
                 )
-                log(self.BUSY_IP_LOG, msg)
+                log(busy_ip_log_file, msg)
                 busy_count += 1
 
         summary = f"Analysis completed, found {busy_count} busy IPs"
-        summary += f"\nSee log in {self.BUSY_IP_LOG} for analysis"
+        summary += f"\nSee log in {busy_ip_log_file} for analysis"
 
         return summary
 
-    def botnet(self) -> str:
+    def botnet(self, botnet_log_file: str) -> str:
         """Detect potential coordinated traffic from multiple source IPs."""
         ip_traffic = defaultdict(list)
         suspicious_ports = 0
-        packets = rdpcap(self.capture)
 
-        for packet in packets:
+        for packet in self.packets:
             if packet.haslayer('IP') and packet.haslayer('TCP'):
                 ip_traffic[packet['TCP'].dport].append((packet['IP'].src, packet.time))
 
@@ -165,10 +153,10 @@ class Detector():
                     f"Unique IP connections: {len(unique_ips)}, "
                     f"Traffic times: {len(traffic_times)}, Timespan {timespan:.9f} seconds"
                 )
-                log(self.BOTNET_LOG, msg)
+                log(botnet_log_file, msg)
                 suspicious_ports += 1
 
         summary = f"Analysis completed, found {suspicious_ports} ports with potential coordinated traffic"
-        summary += f"\nSee log in {self.BOTNET_LOG} for analysis"
+        summary += f"\nSee log in {botnet_log_file} for analysis"
 
         return summary
