@@ -1,13 +1,20 @@
+from collections import defaultdict
 from typing import Dict, Iterable
 
 import chardet
 from scapy.packet import Packet
+from scapy.all import DNS, DNSRR, IP
 
+from netsleuth.utils.console_print import console_info
 from netsleuth.utils.iso_timestamp import iso_ts_from_packet
 from netsleuth.utils.logger import log
 
 
 class Analyser():
+
+    DNS_QUERY_THRESHOLD = 10
+    DNS_TTL_THRESHOLD = 300
+    DNS_QUERY_NAME_THRESHOLD = 20
 
     def __init__(self, packets: Iterable[Packet]) -> None:
         self.packets = packets
@@ -55,6 +62,139 @@ class Analyser():
 
         return summary
 
-    def dns_analyser(self) -> str:
-        summary = ''
+    def dns_queries(self, dns_queries_log: str) -> str:
+        queries = 0
+        responses = 0
+
+        for packet in self.packets:
+            if not packet.haslayer('DNS'):
+                continue
+
+            dns_pkt = packet['DNS']
+
+            if dns_pkt.qd and dns_pkt.qr == 0: # A readable DNS query
+                try:
+                    qname = dns_pkt['DNSQR'].qname.decode(errors="ignore").rstrip(".")
+                except Exception:
+                    qname = str(dns_pkt['DNSQR'].qname)
+
+                qry_msg = f"DNS query: {qname}"
+                console_info(qry_msg)
+                log(dns_queries_log, qry_msg)
+
+                queries += 1
+
+            if dns_pkt.an and dns_pkt.qr == 1: # A readable DNS response
+                # Iterate over all answer records
+                for i in range(int(dns_pkt.ancount or 0)):
+                    rr = dns_pkt.an[i]
+                    if isinstance(rr, DNSRR):
+                        try:
+                            rr_name = rr.rrname.decode(errors="ignore").rstrip(".")
+                        except Exception:
+                            rr_name = str(rr.rrname)
+
+                        rsp_msg = f"\tDNS response: {rr_name} -> {rr.rdata}"
+                        console_info(rsp_msg)
+                        log(dns_queries_log, rsp_msg)
+
+                        responses += 1
+
+        summary = f"Found {queries} DNS queries and {responses} DNS responses\n"
+        summary += f"See {dns_queries_log} for details"
+
         return summary
+
+    def dns_traffic_volume(self, dns_traffic_log) -> str:
+        """Report source IPs that exceed DNS query volume threshold."""
+        dns_queries = defaultdict(int)
+        suspicious_count = 0
+
+        for packet in self.packets:
+            if packet.haslayer('DNS') and packet['DNS'].qd and packet['DNS'].qr == 0:
+                dns_queries[packet[IP].src] += 1
+
+        for ip, count in dns_queries.items():
+            if count > self.DNS_QUERY_THRESHOLD:
+                msg = f"High DNS query volume from IP {ip}, Queries: {count}"
+                console_info(msg)
+                log(dns_traffic_log, msg)
+
+                suspicious_count += 1
+
+        summary = (
+            f"Found {sum(dns_queries.values())} DNS queries. "
+            f"Source IPs: {len(dns_queries)}\n"
+            f"{suspicious_count} IPs exceed DNS volume threshold\n"
+        )
+
+        summary += f"See {dns_traffic_log} for details" if suspicious_count > 0 else ''
+
+        return summary
+
+    def dns_ttl(self, dns_ttl_log: str, threshold=300) -> str:
+        """Find DNS responses with short TTL"""
+        found = 0
+
+        for packet in self.packets:
+            if packet.haslayer('DNS') and packet['DNS'].an and packet['DNS'].qr == 1:
+                for answer in packet['DNS'].an:
+                    if isinstance(answer, DNSRR):
+                        if answer.ttl < (threshold or self.DNS_TTL_THRESHOLD):
+                            packet.show()
+                            msg = f"Short TTL: {answer.rrname.decode(errors='ignore')} -> TTL: {answer.ttl}"
+                            console_info(msg)
+                            log(dns_ttl_log, msg)
+
+                            found += 1
+
+        summary = f"Found {found} DNS responses with short TTL\n"
+        summary += f"See {dns_ttl_log} for details"
+
+        return summary
+
+    def dns_nxdomain(self, nx_domain_log: str) -> int:
+        nxdomain_count = 0
+
+        for packet in self.packets:
+            if not packet.haslayer('DNS'): continue
+
+            dns_pkt = packet['DNS']
+
+            if dns_pkt.qd and dns_pkt.qr == 1 and dns_pkt.rcode == 3: # rcode 3 is nx domain response
+                try:
+                    qname = dns_pkt['DNSQR'].qname.decode(errors='ignore').rstrip('.')
+                except Exception:
+                    qname = str(dns_pkt['DNSQR'].qname)
+
+                msg = f"NXDomain: {qname}"
+                console_info(msg)
+                log(nx_domain_log, msg)
+
+                nxdomain_count += 1
+
+        return nxdomain_count
+
+    def dns_query_names(self, dns_qry_names_log: str, threshold=20) -> int:
+        large_names = 0
+
+        for packet in self.packets:
+            if not packet.haslayer('DNS'): continue
+
+            dns_pkt = packet['DNS']
+
+            if dns_pkt.qr == 0 and dns_pkt.qd:
+                try:
+                    qname = dns_pkt['DNSQR'].qname.decode(errors='ignore').rstrip('.')
+                except Exception:
+                    qname = str(dns_pkt['DNSQR'].qname)
+
+                if len(qname) > (threshold or self.DNS_QUERY_NAME_THRESHOLD):
+                    msg = f"Large query name: {qname}, length: {len(qname)}"
+                    console_info(msg)
+                    log(dns_qry_names_log, msg)
+
+                    large_names += 1
+
+        return large_names
+
