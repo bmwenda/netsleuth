@@ -12,6 +12,7 @@ Usage:
     netsleuth analyse dns ttl <capture.pcap>
     netsleuth analyse dns nxdomain <capture.pcap>
     netsleuth analyse dns qry_names <capture.pcap>
+    netsleuth analyse dns tlds <capture.pcap>
 
     netsleuth --version
     netsleuth ( -h | --help)
@@ -43,7 +44,7 @@ from typing import Any, Dict
 from netsleuth.analysers.analyser import Analyser
 from netsleuth.detectors.detector import Detector
 from netsleuth.ingestion.metadata import Metadata
-from netsleuth.utils.console_print import console_error, console_success
+from netsleuth.utils.console_print import console_error, console_success, console_info
 from netsleuth.utils.pcap_reader import read_packets
 
 # TODO: Use a config file (YAML) for defaults
@@ -99,67 +100,106 @@ def dispatch(args: Dict) -> None:
             return dns_nxdomain_analysis(args)
     elif args['dns'] and args['qry_names']:
                 return dns_qryname_analysis(args)
+    elif args['dns'] and args['tlds']:
+        return dns_uncommon_tlds(args)
 
-def info(args: Dict) -> None:
+def info(args: Dict[str, str]) -> None:
     with console.status(f"[bold cyan] retrieving metadata...[/]", spinner='dots'):
         summary = Metadata(args).pcap_summary()
     console_success(summary)
 
-def tcp_scan(args: Dict) -> None:
+def tcp_scan(args: Dict[str, str]) -> None:
     with console.status(f"[bold cyan] scanning tcp flags...[/]", spinner='dots'):
         packets = read_packets(args['<capture.pcap>'])
-        summary = Detector(packets).tcp_flags_scan(TCP_SCAN_LOG)
+        suspicious_flags = Detector(packets).tcp_flags_scan(TCP_SCAN_LOG)
+
+    summary =  f"Total packets with suspicious TCP flags detected: {suspicious_flags:,}\n"
+    summary += f"See log in {TCP_SCAN_LOG} for analysis" if suspicious_flags else ''
     console_success(summary)
 
-def pkt_sizes_scan(args: Dict) -> None:
-    with console.status(f"[bold cyan] scanning packet sizes...[/]", spinner='dots'):
+def pkt_sizes_scan(args: Dict[str, str]) -> None:
+    with console.status(f"[bold cyan] detecting packet sizes...[/]", spinner='dots'):
         packets = read_packets(args['<capture.pcap>'])
-        summary = Detector(packets).unusual_pkt_sizes(UNUSUAL_PKT_SIZES_LOG)
+        unusual_sizes = Detector(packets).unusual_pkt_sizes(UNUSUAL_PKT_SIZES_LOG)
+
+    summary = f"Total packet sizes outside threshold: {unusual_sizes:,}\n"
+    summary += f"See log in {UNUSUAL_PKT_SIZES_LOG} for analysis" if unusual_sizes > 0 else ''
     console_success(summary)
 
-def rpt_conns_scan(args: Dict) -> None:
-    with console.status(f"[bold cyan] scanning for repeated connections...[/]", spinner='dots'):
+def rpt_conns_scan(args: Dict[str, str]) -> None:
+    with console.status(f"[bold cyan] detecting repeated connections...[/]", spinner='dots'):
         packets = read_packets(args['<capture.pcap>'])
-        summary = Detector(packets).repeated_connections(REPEATED_CONNS_LOG)
+        conns = Detector(packets).repeated_connections(REPEATED_CONNS_LOG)
+
+    summary = f"Total repeated connection attempts above threshold: {conns}"
+    summary += f"\nSee log in {REPEATED_CONNS_LOG} for analysis" if conns > 0 else ''
     console_success(summary)
 
-def busy_ips_scan(args: Dict) -> None:
-    with console.status(f"[bold cyan] scanning for busy IPs...[/]", spinner='dots'):
+def busy_ips_scan(args: Dict[str, str]) -> None:
+    with console.status(f"[bold cyan] detecting busy IPs...[/]", spinner='dots'):
         packets = read_packets(args['<capture.pcap>'])
-        summary = Detector(packets).busy_ips(BUSY_IP_LOG)
+        busy_ips = Detector(packets).busy_ips(BUSY_IP_LOG)
+    summary = f"Analysis completed, found {busy_ips} busy IPs within timespan "
+    summary += f"\nSee log in {BUSY_IP_LOG} for analysis" if busy_ips > 0 else ''
     console_success(summary)
 
-def botnet_scan(args: Dict) -> None:
-    with console.status(f"[bold cyan] scanning for potential botnets...[/]", spinner='dots'):
+def botnet_scan(args: Dict[str, str]) -> None:
+    with console.status(f"[bold cyan] detecting potential botnets...[/]", spinner='dots'):
         packets = read_packets(args['<capture.pcap>'])
-        summary = Detector(packets).botnet(BOTNET_LOG)
+        suspicious_ports = Detector(packets).botnet(BOTNET_LOG)
+
+    summary = f"Analysis completed, found {suspicious_ports} ports with potential coordinated traffic"
+    summary += f"\nSee log in {BOTNET_LOG} for analysis" if suspicious_ports > 0 else ''
     console_success(summary)
 
-def payload_analyse(args: Dict) -> None:
-    with console.status(f"[bold cyan] reading payload...[/]", spinner='dots'):
+def payload_analyse(args: Dict[str, str]) -> None:
+    with console.status(f"[bold cyan] analysing packet payloads...[/]", spinner='dots'):
         packets = read_packets(args['<capture.pcap>'])
-        summary = Analyser(packets).payload_analyser(PAYLOAD_LOG)
+        result = Analyser(packets).payload_analyser(PAYLOAD_LOG)
+
+    summary = (
+            f"Analysis summary: \n"
+            f"Total packets: {result["total_packets"]:,}, with payload: {result["with_payload"]:,} \n"
+            f"See log in {PAYLOAD_LOG} for decoded contents"
+            )
     console_success(summary)
 
-def dns_queries(args: Dict) -> None:
+def dns_queries(args: Dict[str, str]) -> None:
     with console.status(f"[bold cyan] analysing DNS queries...[/]", spinner='dots'):
         packets = read_packets(args['<capture.pcap>'])
-        summary = Analyser(packets).dns_queries(DNS_QUERIES_LOG)
+        result = Analyser(packets).dns_queries(DNS_QUERIES_LOG)
+
+    summary = f"Found {result["queries"]} DNS queries and {result["responses"]} DNS responses\n"
+    summary += f"See {DNS_QUERIES_LOG} for details" if result["queries"] > 0 else ''
     console_success(summary)
 
-def dns_traffic_analysis(args: Dict) -> None:
+def dns_traffic_analysis(args: Dict[str, str]) -> None:
     with console.status(f"[bold cyan] analysing DNS traffic volume...[/]", spinner='dots'):
         packets = read_packets(args['<capture.pcap>'])
-        summary = Analyser(packets).dns_traffic_volume(DNS_VOLUME_LOG)
+        result = Analyser(packets).dns_traffic_volume(DNS_VOLUME_LOG)
+
+    suspicious_count = result[0]
+    dns_queries = result[1]
+
+    summary = (
+                f"Found {sum(dns_queries.values())} DNS queries. "
+                f"Source IPs: {len(dns_queries)}\n"
+                f"{suspicious_count} IPs exceed DNS volume threshold\n"
+            )
+
+    summary += f"See {DNS_VOLUME_LOG} for details" if suspicious_count > 0 else ''
     console_success(summary)
 
-def dns_ttl_analysis(args: Dict) -> None:
+def dns_ttl_analysis(args: Dict[str, str]) -> None:
     with console.status(f"[bold cyan] analysing DNS traffic ttl...[/]", spinner='dots'):
         packets = read_packets(args['<capture.pcap>'])
-        summary = Analyser(packets).dns_ttl(DNS_TTL_LOG)
+        found = Analyser(packets).dns_ttl(DNS_TTL_LOG)
+
+    summary = f"Found {found} DNS responses with short TTL\n"
+    summary += f"See {DNS_TTL_LOG} for details" if found > 0 else ''
     console_success(summary)
 
-def dns_nxdomain_analysis(args: Dict) -> None:
+def dns_nxdomain_analysis(args: Dict[str, str]) -> None:
     with console.status(f"[bold cyan] analysing DNS NX domain responses...[/]", spinner='dots'):
         packets = read_packets(args['<capture.pcap>'])
         nxdomain_count = Analyser(packets).dns_nxdomain(DNS_NX_DOMAIN_LOG)
@@ -168,7 +208,7 @@ def dns_nxdomain_analysis(args: Dict) -> None:
         summary += "See {DNS_NX_DOMAIN_LOG} for details" if nxdomain_count > 0 else ''
     console_success(summary)
 
-def dns_qryname_analysis(args: Dict) -> None:
+def dns_qryname_analysis(args: Dict[str, str]) -> None:
     with console.status(f"[bold cyan] analysing DNS query name sizes...[/]", spinner='dots'):
         packets = read_packets(args['<capture.pcap>'])
         large_names = Analyser(packets).dns_query_names(DNS_LARGE_QRY_NAMES_LOG)
@@ -176,6 +216,18 @@ def dns_qryname_analysis(args: Dict) -> None:
         summary = f"Found {large_names} large query names\n"
         summary += "See {DNS_LARGE_QRY_NAMES_LOG} for details" if large_names > 0 else ''
     console_success(summary)
+
+def dns_uncommon_tlds(args: Dict[str, str]) -> None:
+    with console.status(f"[bold cyan] analysing TLDs...[/]", spinner='dots'):
+        packets = read_packets(args['<capture.pcap>'])
+        uncommon_tlds = Analyser(packets).dns_uncommon_tlds()
+
+        summary = f"Found {sum(uncommon_tlds.values())} requests with uncommon TLDs\n"
+    console_success(summary)
+
+    for tld, count in uncommon_tlds.items():
+        msg = f"{tld}: {count}"
+        console_info(msg)
 
 def validate_file(file):
     path = Path(file).expanduser()

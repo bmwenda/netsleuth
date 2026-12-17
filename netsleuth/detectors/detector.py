@@ -8,17 +8,11 @@ from netsleuth.utils.logger import log
 
 
 class Detector():
-    MAX_BYTES = 1500
-    MIN_BYTES = 40
-    CONNS_THRESHOLD = 5
-    TIMESPAN_THRESHOLD = 0.5
-    TRAFFIC_SIZE_THRESHOLD = 50
-    UNIQUE_IP_THRESHOLD = 5
 
     def __init__(self, packets: Iterator[Packet]) -> None:
         self.packets = packets
 
-    def tcp_flags_scan(self, tcp_scan_log_file: str) -> str:
+    def tcp_flags_scan(self, tcp_scan_log_file: str) -> int:
         """Detect suspicious TCP flags
         SYN without ACK or FIN without ACK
         """
@@ -38,17 +32,14 @@ class Detector():
                     log(tcp_scan_log_file, msg)
                     suspicious_flags += 1
 
-        summary =  f"Total packets with suspicious TCP flags detected: {suspicious_flags}"
-        summary += f"\nSee log in {tcp_scan_log_file} for analysis"
+        return suspicious_flags
 
-        return summary
-
-    def unusual_pkt_sizes(self, unusual_pkt_sizes_log_file: str) -> str:
+    def unusual_pkt_sizes(self, unusual_pkt_sizes_log_file: str, min_bytes=40, max_bytes=1500) -> int:
         unusual_sizes = 0
 
         for i, packet in enumerate(self.packets, start=1):
             size = len(packet)
-            if size > self.MAX_BYTES or size < self.MIN_BYTES:
+            if size > max_bytes or size < min_bytes:
                 time_stamp = iso_ts_from_packet(packet)
                 msg = (
                     f"[{time_stamp}] frame={i} "
@@ -57,12 +48,9 @@ class Detector():
                 log(unusual_pkt_sizes_log_file, msg)
                 unusual_sizes += 1
 
-        summary = f"Total unusual packets detected: {unusual_sizes}"
-        summary += f"\nSee log in {unusual_pkt_sizes_log_file} for analysis"
+        return unusual_sizes
 
-        return summary
-
-    def repeated_connections(self, repeated_conns_log_file: str) -> str:
+    def repeated_connections(self, repeated_conns_log_file: str, conns_threshold=10) -> int:
         stats: dict = defaultdict(lambda: {
             'count': 0,
             'first_timestamp': None,
@@ -91,9 +79,9 @@ class Detector():
                 stat['last_frame'] = i
 
         for (src_ip, dst_ip, dst_port), stat in stats.items():
-            if stat['count'] > self.CONNS_THRESHOLD:
+            if stat['count'] > conns_threshold:
                 msg = (
-                    f"[{stat['first_timestamp']}..[{stat['last_timestamp']}]] "
+                    f"[{stat['first_timestamp']}..{stat['last_timestamp']}] "
                     f"frames={stat['first_frame']}..{stat['last_frame']} "
                     f"Repeated connection attempts: {src_ip} -> {dst_ip}:{dst_port} "
                     f"({stat['count']} packets)"
@@ -101,12 +89,9 @@ class Detector():
                 log(repeated_conns_log_file, msg)
                 repeated_attempts += 1
 
-        summary = f"Total repeated connection attempts detected: {repeated_attempts}"
-        summary += f"\nSee log in {repeated_conns_log_file} for analysis"
+        return repeated_attempts
 
-        return summary
-
-    def busy_ips(self, busy_ip_log_file: str) -> str:
+    def busy_ips(self, busy_ip_log_file: str, timespan=0.5, size_threshold=50) -> int:
         """Detect IPs generating high traffic volumes within a short timespan."""
         ip_traffic = defaultdict(list)
         busy_count = 0
@@ -119,7 +104,7 @@ class Detector():
             traffic_times = [float(timestamp) for _, timestamp in traffic]
             timespan = max(traffic_times) - min(traffic_times)
 
-            if len(traffic_times) > self.TRAFFIC_SIZE_THRESHOLD and timespan < self.TIMESPAN_THRESHOLD:
+            if len(traffic_times) > size_threshold and timespan < timespan:
                 msg = (
                     f"IP {ip}, "
                     f"Traffic size: {len(traffic_times)}, "
@@ -128,12 +113,9 @@ class Detector():
                 log(busy_ip_log_file, msg)
                 busy_count += 1
 
-        summary = f"Analysis completed, found {busy_count} busy IPs"
-        summary += f"\nSee log in {busy_ip_log_file} for analysis"
+        return busy_count
 
-        return summary
-
-    def botnet(self, botnet_log_file: str) -> str:
+    def botnet(self, botnet_log_file: str, unique_ips_threshold=5, traffic_threshold=50) -> int:
         """Detect potential coordinated traffic from multiple source IPs."""
         ip_traffic = defaultdict(list)
         suspicious_ports = 0
@@ -147,7 +129,7 @@ class Detector():
             traffic_times = [float(timestamp) for _, timestamp in traffic]
             timespan = max(traffic_times) - min(traffic_times)
 
-            if len(unique_ips) > self.UNIQUE_IP_THRESHOLD and timespan < self.TIMESPAN_THRESHOLD:
+            if len(unique_ips) > unique_ips_threshold and timespan < traffic_threshold:
                 msg = (
                     f"Port {port}, "
                     f"Unique IP connections: {len(unique_ips)}, "
@@ -156,7 +138,4 @@ class Detector():
                 log(botnet_log_file, msg)
                 suspicious_ports += 1
 
-        summary = f"Analysis completed, found {suspicious_ports} ports with potential coordinated traffic"
-        summary += f"\nSee log in {botnet_log_file} for analysis"
-
-        return summary
+        return suspicious_ports

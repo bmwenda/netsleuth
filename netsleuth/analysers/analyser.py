@@ -15,12 +15,18 @@ class Analyser():
     DNS_QUERY_THRESHOLD = 10
     DNS_TTL_THRESHOLD = 300
     DNS_QUERY_NAME_THRESHOLD = 20
+    UNCOMMON_TLDS = UNCOMMON_TLDS = {
+    ".xyz", ".top", ".info",
+    ".click", ".buzz", ".work",
+    ".loan", ".win", ".gq",
+    ".tk", ".ml", ".cf",
+}
 
     def __init__(self, packets: Iterable[Packet]) -> None:
         self.packets = packets
 
     # TODO: Detect signatures for common payloads with regex
-    def payload_analyser(self, payload_log_file: str) -> str:
+    def payload_analyser(self, payload_log_file: str) -> Dict[str, int]:
         total = 0
         with_payload = 0
 
@@ -54,15 +60,9 @@ class Analyser():
                         error =  f"[{pkt_timestamp}] frame={i} {proto} {src_ip}:{src_port} -> {dst_ip}:{dst_port} error encoding payload: {e} len={len(payload)}"
                         log(payload_log_file, error)
 
-        summary = (
-        f"Analysis summary: \n"
-        f"Total packets: {total:,}, with payload: {with_payload:,} \n"
-        f"See log in {payload_log_file} for decoded contents"
-        )
+        return { "total_packets": total, "with_payload": with_payload }
 
-        return summary
-
-    def dns_queries(self, dns_queries_log: str) -> str:
+    def dns_queries(self, dns_queries_log: str) -> Dict[str, int]:
         queries = 0
         responses = 0
 
@@ -100,14 +100,11 @@ class Analyser():
 
                         responses += 1
 
-        summary = f"Found {queries} DNS queries and {responses} DNS responses\n"
-        summary += f"See {dns_queries_log} for details"
+        return { "queries": queries, "responses": responses }
 
-        return summary
-
-    def dns_traffic_volume(self, dns_traffic_log) -> str:
+    def dns_traffic_volume(self, dns_traffic_log) -> tuple[int, defaultdict[str, int]]:
         """Report source IPs that exceed DNS query volume threshold."""
-        dns_queries = defaultdict(int)
+        dns_queries: defaultdict[str, int] = defaultdict(int)
         suspicious_count = 0
 
         for packet in self.packets:
@@ -122,17 +119,9 @@ class Analyser():
 
                 suspicious_count += 1
 
-        summary = (
-            f"Found {sum(dns_queries.values())} DNS queries. "
-            f"Source IPs: {len(dns_queries)}\n"
-            f"{suspicious_count} IPs exceed DNS volume threshold\n"
-        )
+        return suspicious_count, dns_queries
 
-        summary += f"See {dns_traffic_log} for details" if suspicious_count > 0 else ''
-
-        return summary
-
-    def dns_ttl(self, dns_ttl_log: str, threshold=300) -> str:
+    def dns_ttl(self, dns_ttl_log: str, threshold=300) -> int:
         """Find DNS responses with short TTL"""
         found = 0
 
@@ -141,17 +130,13 @@ class Analyser():
                 for answer in packet['DNS'].an:
                     if isinstance(answer, DNSRR):
                         if answer.ttl < (threshold or self.DNS_TTL_THRESHOLD):
-                            packet.show()
                             msg = f"Short TTL: {answer.rrname.decode(errors='ignore')} -> TTL: {answer.ttl}"
                             console_info(msg)
                             log(dns_ttl_log, msg)
 
                             found += 1
 
-        summary = f"Found {found} DNS responses with short TTL\n"
-        summary += f"See {dns_ttl_log} for details"
-
-        return summary
+        return found
 
     def dns_nxdomain(self, nx_domain_log: str) -> int:
         nxdomain_count = 0
@@ -198,3 +183,29 @@ class Analyser():
 
         return large_names
 
+    def dns_uncommon_tlds(self, uncommon_tlds=set()) -> defaultdict[str, int]:
+        """Find uncommon TLDs in DNS requests"""
+        found_tlds: defaultdict[str, int] = defaultdict(int)
+        watched_tlds = uncommon_tlds | self.UNCOMMON_TLDS
+
+        for packet in self.packets:
+            if not packet.haslayer('DNS'): continue
+
+            dns_pkt = packet['DNS']
+
+            if dns_pkt.qd and dns_pkt.qr == 0:
+                try:
+                    qname = dns_pkt['DNSQR'].qname.decode(errors='ignore').rstrip('.')
+                except Exception:
+                    qname = str(dns_pkt['DNSQR'].qname).rstrip('.')
+
+                if not qname: continue
+
+                parts = qname.split('.')
+
+                if len(parts) >= 2:
+                    domain = "." + parts[-1]
+                    if domain in watched_tlds:
+                        found_tlds[domain] += 1
+
+        return found_tlds

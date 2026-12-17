@@ -23,6 +23,10 @@ package = true
 module = "docopt"
 ignore_missing_imports = true
 
+[[tool.mypy.overrides]]
+module = ["scapy", "scapy.*"]
+follow_imports = "skip"
+
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["netsleuth*"]
