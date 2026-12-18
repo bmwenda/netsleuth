@@ -13,6 +13,7 @@ Usage:
     netsleuth analyse dns nxdomain <capture.pcap>
     netsleuth analyse dns qry_names <capture.pcap>
     netsleuth analyse dns tlds <capture.pcap>
+    netsleuth analyse dns correlate <capture.pcap>
 
     netsleuth --version
     netsleuth ( -h | --help)
@@ -59,6 +60,7 @@ DNS_VOLUME_LOG = 'tmp/reports/dns_traffic_volume.log'
 DNS_TTL_LOG = 'tmp/reports/dns_ttl.log'
 DNS_NX_DOMAIN_LOG = 'tmp/reports/dns_nx_domain.log'
 DNS_LARGE_QRY_NAMES_LOG = 'tmp/reports/dns_large_qry_names.log'
+DNS_CORRELATION_LOG = 'tmp/reports/dns_correlation.log'
 
 console = Console()
 
@@ -102,6 +104,8 @@ def dispatch(args: Dict) -> None:
                 return dns_qryname_analysis(args)
     elif args['dns'] and args['tlds']:
         return dns_uncommon_tlds(args)
+    elif args['dns'] and args['correlate']:
+            return dns_req_resp_correlation(args)
 
 def info(args: Dict[str, str]) -> None:
     with console.status(f"[bold cyan] retrieving metadata...[/]", spinner='dots'):
@@ -228,6 +232,15 @@ def dns_uncommon_tlds(args: Dict[str, str]) -> None:
     for tld, count in uncommon_tlds.items():
         msg = f"{tld}: {count}"
         console_info(msg)
+
+def dns_req_resp_correlation(args: Dict[str, str]) -> None:
+    with console.status(f"[bold cyan] correlating DNS traffic...[/]", spinner='dots'):
+        packets = read_packets(args['<capture.pcap>'])
+        correlations = Analyser(packets).dns_req_resp_correlation(DNS_CORRELATION_LOG)
+
+    summary = f"Found {correlations} packets that correlate DNS responses with subsequent traffic\n"
+    summary += f"See {DNS_CORRELATION_LOG} for details" if correlations > 0 else ''
+    console_success(summary)
 
 def validate_file(file):
     path = Path(file).expanduser()
