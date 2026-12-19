@@ -14,6 +14,8 @@ Usage:
     netsleuth analyse dns qry_names <capture.pcap>
     netsleuth analyse dns tlds <capture.pcap>
     netsleuth analyse dns correlate <capture.pcap>
+    netsleuth analyse dns resolvers <capture.pcap>
+    netsleuth analyse dns flux <capture.pcap>
 
     netsleuth --version
     netsleuth ( -h | --help)
@@ -32,6 +34,10 @@ Options:
     --version           Show version
 """
 
+# TODO
+"""
+- Add comprehensive documentation for docopt Options section
+"""
 
 from docopt import docopt
 from pathlib import Path
@@ -47,6 +53,7 @@ from netsleuth.detectors.detector import Detector
 from netsleuth.ingestion.metadata import Metadata
 from netsleuth.utils.console_print import console_error, console_success, console_info
 from netsleuth.utils.pcap_reader import read_packets
+from netsleuth.utils.logger import log
 
 # TODO: Use a config file (YAML) for defaults
 TCP_SCAN_LOG = 'tmp/reports/suspicious_tcp_flags.log'
@@ -61,6 +68,8 @@ DNS_TTL_LOG = 'tmp/reports/dns_ttl.log'
 DNS_NX_DOMAIN_LOG = 'tmp/reports/dns_nx_domain.log'
 DNS_LARGE_QRY_NAMES_LOG = 'tmp/reports/dns_large_qry_names.log'
 DNS_CORRELATION_LOG = 'tmp/reports/dns_correlation.log'
+DNS_SERVERS_LOG = 'tmp/reports/dns_resolvers.log'
+DNS_FLUX_LOG = 'tmp/reports/dns_flux.log'
 
 console = Console()
 
@@ -106,6 +115,10 @@ def dispatch(args: Dict) -> None:
         return dns_uncommon_tlds(args)
     elif args['dns'] and args['correlate']:
             return dns_req_resp_correlation(args)
+    elif args['dns'] and args['resolvers']:
+                return dns_resolvers_scan(args)
+    elif args['dns'] and args['flux']:
+        return dns_flux_analysis(args)
 
 def info(args: Dict[str, str]) -> None:
     with console.status(f"[bold cyan] retrieving metadata...[/]", spinner='dots'):
@@ -241,6 +254,43 @@ def dns_req_resp_correlation(args: Dict[str, str]) -> None:
     summary = f"Found {correlations} packets that correlate DNS responses with subsequent traffic\n"
     summary += f"See {DNS_CORRELATION_LOG} for details" if correlations > 0 else ''
     console_success(summary)
+
+def dns_resolvers_scan(args: Dict[str, str]):
+    with console.status(f"[bold cyan] analysing DNS resolvers...[/]", spinner='dots'):
+        packets = read_packets(args['<capture.pcap>'])
+        summary = Analyser(packets).dns_resolvers(DNS_SERVERS_LOG)
+
+    console_success(summary)
+
+def dns_flux_analysis(args: Dict[str, str]) -> None:
+    with console.status(f"[bold cyan] analysing DNS flux...[/]", spinner='dots'):
+        packets = read_packets(args['<capture.pcap>'])
+        result = Analyser(packets).dns_flux(DNS_FLUX_LOG)
+
+    if not result:
+        console_success('No potential fast flux domains found')
+        return
+
+    result.sort(key=lambda r: (-r['unique_ips_in_window'], r['domain']))
+
+    for flagged in result:
+        window_start = flagged['window_start']
+        window_end = flagged['window_end']
+        ttl_info = f" median_TTL={flagged['median_ttl']}" if flagged['median_ttl'] is not None else ''
+        msg = (
+            f"Potential fast flux: {flagged['domain']}  "
+            f"unique_IPs_in_{int(window_end - window_start) if window_start and window_end else 'window'}s={flagged['unique_ips_in_window']}  "
+            f"total_unique_ips={flagged['total_unique_ips']}{ttl_info}"
+        )
+        log(DNS_FLUX_LOG, msg)
+
+    summary = (
+        f"Found {len(result)} potential fast flux domains\n"
+        f"See {DNS_FLUX_LOG} for details"
+    )
+
+    console_success(summary)
+
 
 def validate_file(file):
     path = Path(file).expanduser()

@@ -1,6 +1,9 @@
-from collections import defaultdict
+from collections import Counter, defaultdict
+from enum import unique
+import ipaddress
 from pydoc import cli
-from typing import Dict, Iterable
+import statistics
+from typing import Any, Dict, Iterable
 
 import chardet
 from scapy.packet import Packet
@@ -24,6 +27,8 @@ class Analyser():
     DNS_QUERY_THRESHOLD = 10
     DNS_TTL_THRESHOLD = 300
     DNS_QUERY_NAME_THRESHOLD = 20
+    DNS_PORT = 53
+    SECONDARY_IP_THRESHOLD_MAX = 3
     UNCOMMON_TLDS = UNCOMMON_TLDS = {
     ".xyz", ".top", ".info",
     ".click", ".buzz", ".work",
@@ -267,3 +272,164 @@ class Analyser():
                 log(correlation_log, msg)
 
         return found
+
+    def dns_resolvers(self, dns_servers_log: str, check_dns_port=True, allowed_resolvers=None) -> str:
+        if allowed_resolvers is None:
+            allowed_resolvers = set()
+
+        queries_by_server = defaultdict(int) # No. of queries per server
+        clients_by_server = defaultdict(set) # Clients querying each server
+
+        for packet in self.packets:
+            if not packet.haslayer(DNS) or not packet.haslayer(IP):
+                continue
+
+            dns_data = packet[DNS]
+
+            if dns_data.qd and dns_data.qr == 0:
+                if check_dns_port:
+                    is_dns_port = (
+                        (packet.haslayer(TCP) and packet[TCP].dport == self.DNS_PORT) or
+                        (packet.haslayer(UDP) and packet[UDP].dport == self.DNS_PORT)
+                    )
+
+                    if not is_dns_port: continue
+
+                server_ip = packet[IP].dst
+                client_ip = packet[IP].src
+
+                queries_by_server[server_ip] += 1
+                clients_by_server[server_ip].add(client_ip)
+
+        msg = f"DNS resolvers by query count".title()
+        log(dns_servers_log, msg)
+
+        for server_ip, count in sorted(queries_by_server.items(), key=lambda pair: (-pair[1], pair[0])):
+            scope = 'private' if self._is_private_ip(server_ip) else 'public'
+            msg = (
+                f"{server_ip} queries={count} clients={len(clients_by_server[server_ip])} "
+                f"scope={scope}"
+            )
+            log(dns_servers_log, msg)
+
+        msg = f"\nDNS resolvers not allowed".title()
+        log(dns_servers_log, msg)
+        not_allowed_count = 0
+
+        if allowed_resolvers:
+            for server_ip, count in sorted(queries_by_server.items(), key=lambda pair: (-pair[1], pair[0])):
+                if server_ip not in allowed_resolvers:
+                    not_allowed_count += 1
+                    scope = 'private' if self._is_private_ip(server_ip) else 'public'
+                    msg = (
+                        f"{server_ip} queries={count} clients={len(clients_by_server[server_ip])} "
+                        f"scope={scope}"
+                    )
+                    log(dns_servers_log, msg)
+
+
+        summary = (
+            f"Found {len(queries_by_server)} DNS resolvers. "
+            f"{not_allowed_count} are not in the allow list\n"
+            f"See {dns_servers_log} for more details"
+        )
+
+        return summary
+
+    def dns_flux(self, flux_log: str, window_size=60, ip_threshold=5, ttl_threshold=300, allow_list=None) -> list[Dict[str, Any]]:
+        if allow_list is None:
+            allow_list = set()
+
+        records: Dict[str, list[tuple[float, str, int | None]]] = defaultdict(list)
+
+        for packet in self.packets:
+            if not packet.haslayer(DNS): continue
+
+            dns_layer = packet[DNS]
+
+            if not (dns_layer.an and dns_layer.qr == 1): continue
+
+            for i in range(int(dns_layer.ancount or 0)):
+                rr = dns_layer.an[i]
+
+                if not isinstance(rr, DNSRR): continue
+
+                if rr.type not in (1, 28): continue # A, AAAA records only
+
+                try:
+                    domain = rr.rrname.decode(errors='ignore').rstrip('.').lower()
+                except Exception:
+                    domain = str(rr.rrname.decode).lower()
+
+                timestamp = float(getattr(packet, "time", 0.0))
+                ip = str(rr.rdata)
+                ttl = getattr(rr, "ttl", None)
+
+                records[domain].append((timestamp, ip, ttl))
+
+        # Analyse the records within window_size and find IPs with high flux per window
+        flagged = []
+
+        for domain, items in records.items():
+            if domain in allow_list: continue
+
+            items.sort(key=lambda item: item[0]) # sort items by timestamp
+
+            # Stats for the whole capture
+            all_ips = { ip for _, ip, _ in items }
+            all_ttls = { ttl for *_, ttl in items if ttl is not None }
+
+            median_ttl = statistics.median(all_ttls) if all_ttls else None
+            is_short_ttl = median_ttl is not None and median_ttl < ttl_threshold
+
+            left = 0
+            best_unique_ip_count = 0
+            best_window = (None, None)
+            ip_counts: Dict[str, int] = Counter()
+
+            for right in range(len(items)):
+                current_timestamp, current_ip, _ = items[right]
+                ip_counts[current_ip] += 1
+
+                while current_timestamp - items[left][0] > window_size:
+                    expired_ip = items[left][1]
+                    ip_counts[expired_ip] -= 1
+
+                    if ip_counts[expired_ip] == 0:
+                        del ip_counts[expired_ip]
+
+                    left += 1
+
+                unique_ip_count = len(ip_counts)
+
+                if unique_ip_count > best_unique_ip_count:
+                    best_unique_ip_count = unique_ip_count
+                    best_window = (items[left][0], current_timestamp)
+
+            # Flag domain if:
+                # 1. It exceeds ip_threshold count within a window (high IP diversity)
+                # 2. Has moderate IP diversity but with short ttl
+
+            has_high_ip_diversity = best_unique_ip_count >= ip_threshold
+            secondary_ip_threshold = max(self.SECONDARY_IP_THRESHOLD_MAX, ip_threshold - 2)
+
+            if has_high_ip_diversity or (
+                best_unique_ip_count >= secondary_ip_threshold and is_short_ttl
+                ):
+                flagged.append({
+                    "domain": domain,
+                    "unique_ips_in_window": best_unique_ip_count,
+                    "window_start": best_window[0],
+                    "window_end": best_window[1],
+                    "total_unique_ips": len(all_ips),
+                    "median_ttl": median_ttl,
+                    "short_ttl": is_short_ttl,
+                })
+
+        return flagged
+
+    def _is_private_ip(self, ip: str) -> bool:
+        try:
+            return ipaddress.ip_address(ip).is_private
+        except Exception:
+            return False
