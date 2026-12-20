@@ -10,6 +10,7 @@ from scapy.packet import Packet
 from scapy.all import DNS, DNSRR, IP, TCP, UDP
 
 from netsleuth.utils.console_print import console_info
+from netsleuth.utils.helpers import decode_payload
 from netsleuth.utils.iso_timestamp import iso_ts_from_packet
 from netsleuth.utils.logger import log
 
@@ -65,8 +66,7 @@ class Analyser():
                 if payload:
                     with_payload += 1
                     try:
-                        encoding = chardet.detect(payload).get('encoding')
-                        decoded = payload.decode(encoding) if encoding else payload.decode('utf-8', errors='ignore')
+                        decoded = decode_payload(payload)
                         msg = f"[{pkt_timestamp}] frame={i} {proto} {src_ip}:{src_port} -> {dst_ip}:{dst_port} payload decoded:\n{decoded}\n"
                         log(payload_log_file, msg)
 

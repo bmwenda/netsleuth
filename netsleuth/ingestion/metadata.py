@@ -1,83 +1,98 @@
 from collections import Counter
-import csv
-from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, Iterable
 
-from rich.console import Console
-from scapy.all import PcapReader
+from scapy.all import IP, TCP, UDP
+from scapy.packet import Packet
+
+from netsleuth.reporters.reporter import Reporter
+from netsleuth.utils.console_print import console_error
+from netsleuth.utils.helpers import decode_payload
+from netsleuth.utils.iso_timestamp import iso_ts_from_packet
 
 
 class Metadata():
-    PACKET_SIZES_OUTFILE = './tmp/packet_sizes.csv'
+    PACKET_SIZES_OUTFILE = './tmp/reports/packet_sizes.csv'
     TOP_K_SERVERS = 5
     TOP_K_PORTS = 10
-    SUMMARY_OUTPUT_FILE = './tmp/summary.txt'
 
-    def __init__(self, args={}) -> None:
-        self.capture = args['<capture.pcap>']
-        self.args = args
+    def __init__(self, packets: Iterable[Packet]) -> None:
+        self.packets = list(packets)
 
-    def pcap_summary(self) -> str:
+    def pcap_summary(self, output_file: str | None = None) -> str:
         summary = f"""
         Number of packets:  {self.total_packets():,}
         {self.protocol_distribution()}
         {self.busiest_ips()}
         {self.busiest_ports()}
-        Packet sizes over duration: {self.packet_sizes()}
+        Packet sizes over duration: {self.packet_sizes(output_file or self.PACKET_SIZES_OUTFILE)}
         """
-
-        if self.args['-o']:
-            out_file = self.args['FILE'] or self.SUMMARY_OUTPUT_FILE
-            with open(out_file, 'w', encoding='utf-8') as f:
-                f.write(summary.rstrip())
 
         return summary
 
-    def total_packets(self) -> int:
-        total = 0
-        with PcapReader(self.capture) as packets:
-            for _ in packets:
-                total += 1
-        return total
-
-    def packet_sizes(self) -> str:
+    def export_pcap_details(self, outfile: str) -> bool:
+        headers = ('timestamp', 'idx', 'protocol', 'src_ip', 'dst_ip', 'size', 'payload_text')
         rows = []
-        with PcapReader(self.capture) as packets:
-            for pkt in packets:
-                time_stamp = datetime.fromtimestamp(float(pkt.time), tz=timezone.utc)
-                rows.append((time_stamp.isoformat(), len(pkt)))
 
-        outfile = Path(self.PACKET_SIZES_OUTFILE)
-        outfile.parent.mkdir(parents=True, exist_ok=True)
+        for idx, packet in enumerate(self.packets, start=1):
+            if not packet.haslayer(IP): continue
 
-        with open(self.PACKET_SIZES_OUTFILE, 'w', newline='') as f:
-            writer = csv.writer(f)
-            writer.writerow(['timestamp_utc', 'size_bytes'])
-            writer.writerows(rows)
+            timestamp = iso_ts_from_packet(packet)
+            size = len(packet)
+            src_ip = packet[IP].src
+            dst_ip = packet[IP].dst
+            protocol = 'TCP' if packet.haslayer(TCP) else 'UDP' if packet.haslayer(UDP) else 'Other'
+            payload_text = ''
 
-        return f"saved in {self.PACKET_SIZES_OUTFILE}"
+            if packet.haslayer(TCP) or packet.haslayer(UDP):
+                transp_layer = packet[TCP] if packet.haslayer(TCP) else packet[UDP]
+                payload = bytes(transp_layer.payload)
+
+                if payload:
+                    try:
+                        decoded = decode_payload(payload)
+                        payload_text = decoded.replace('\x00', '')
+                    except Exception:
+                        payload_text = 'Undecodable Payload'
+
+            rows.append((timestamp, idx, protocol, src_ip, dst_ip, size, payload_text))
+
+        return Reporter(outfile).to_csv(headers, rows)
+
+    def total_packets(self) -> int:
+        return len(self.packets)
+
+    def packet_sizes(self, out_file: str) -> str:
+        rows = []
+
+        for pkt in self.packets:
+            time_stamp = iso_ts_from_packet(pkt)
+            rows.append((time_stamp, len(pkt)))
+
+        headers = ('timestamp_utc', 'size_bytes')
+
+        Reporter(out_file).to_csv(headers, rows)
+
+        return f"saved in {out_file}"
 
     def protocol_distribution(self) -> str:
         protocols: Counter[str] = Counter()
         total_ip = 0
         result = ''
 
-        with PcapReader(self.capture) as packets:
-            for pkt in packets:
-                if not pkt.haslayer('IP'):
-                    continue
+        for pkt in self.packets:
+            if not pkt.haslayer('IP'): continue
 
-                total_ip += 1
+            total_ip += 1
 
-                if pkt.haslayer('TCP'):
-                    protocols['TCP'] += 1
-                elif pkt.haslayer('UDP'):
-                    protocols['UDP'] += 1
-                elif pkt.haslayer('ICMP'):
-                    protocols['ICMP'] += 1
-                else:
-                    protocols['other'] += 1
+            if pkt.haslayer('TCP'):
+                protocols['TCP'] += 1
+            elif pkt.haslayer('UDP'):
+                protocols['UDP'] += 1
+            elif pkt.haslayer('ICMP'):
+                protocols['ICMP'] += 1
+            else:
+                protocols['other'] += 1
 
         formatted_lines = []
         formatted_lines.append("Protocol distribution (IP only):")
@@ -99,12 +114,11 @@ class Metadata():
         src: Counter[str] = Counter()
         dest: Counter[str] = Counter()
 
-        with PcapReader(self.capture) as packets:
-            for pkt in packets:
-                if not pkt.haslayer('IP'): continue
+        for pkt in self.packets:
+            if not pkt.haslayer('IP'): continue
 
-                src[pkt['IP'].src] += 1
-                dest[pkt['IP'].dst] += 1
+            src[pkt['IP'].src] += 1
+            dest[pkt['IP'].dst] += 1
 
         formatted_lines = []
         formatted_lines.append(f"Top {self.TOP_K_SERVERS} Source IPs (busiest senders)")
@@ -122,12 +136,12 @@ class Metadata():
     def busiest_ports(self) -> str:
         dst_ports: Counter[str] = Counter()
         result = []
-        with PcapReader(self.capture) as packets:
-            for pkt in packets:
-                if pkt.haslayer('TCP'):
-                    dst_ports[pkt['TCP'].dport] += 1
-                elif pkt.haslayer('UDP'):
-                    dst_ports[pkt['UDP'].dport] += 1
+
+        for pkt in self.packets:
+            if pkt.haslayer('TCP'):
+                dst_ports[pkt['TCP'].dport] += 1
+            elif pkt.haslayer('UDP'):
+                dst_ports[pkt['UDP'].dport] += 1
 
         result.append(f"Top {self.TOP_K_PORTS} destination ports")
 

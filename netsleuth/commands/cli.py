@@ -1,6 +1,7 @@
 """
 Usage:
-    netsleuth info <capture.pcap> [-o FILE]
+    netsleuth pcap summary <capture.pcap> [-o FILE]
+    netsleuth pcap details <capture.pcap> [-o FILE]
     netsleuth detect tcp_flags <capture.pcap>
     netsleuth detect pkt_sizes <capture.pcap>
     netsleuth detect rpt_conns <capture.pcap>
@@ -21,7 +22,7 @@ Usage:
     netsleuth ( -h | --help)
 
 Options:
-    info                Get capture file summary and metadata
+    pcap summary        Get capture file summary and metadata
     detect tcp_flags    Analyse tcp flags
     detect pkt_sizes    Analyse packet sizes for anomalies
     detect rpt_conns    Check for repeated connection attempts
@@ -38,6 +39,8 @@ Options:
 """
 - Add comprehensive documentation for docopt Options section
 """
+
+from struct import pack
 
 from docopt import docopt
 from pathlib import Path
@@ -56,7 +59,8 @@ from netsleuth.utils.pcap_reader import read_packets
 from netsleuth.utils.logger import log
 
 # TODO: Use a config file (YAML) for defaults
-TCP_SCAN_LOG = 'tmp/reports/suspicious_tcp_flags.log'
+PCAP_DETAILS_LOG = 'tmp/reports/pcap_details.log'
+TCP_SCAN_LOG = 'tmp/reports/suspicious_tcp_flags.csv'
 UNUSUAL_PKT_SIZES_LOG = 'tmp/reports/unusual_packet_sizes.log'
 REPEATED_CONNS_LOG = 'tmp/reports/repeated_connections.log'
 BOTNET_LOG = 'tmp/reports/botnet.log'
@@ -87,8 +91,10 @@ def dispatch(args: Dict) -> None:
     if capture_file:
         validate_file(capture_file)
 
-    if args['info']:
-        return info(args)
+    if args['pcap'] and args['summary']:
+        return pcap_summary(args)
+    elif args['pcap'] and args['details']:
+        return pcap_details_export(args)
     elif args['tcp_flags']:
         return tcp_scan(args)
     elif args['pkt_sizes']:
@@ -120,10 +126,23 @@ def dispatch(args: Dict) -> None:
     elif args['dns'] and args['flux']:
         return dns_flux_analysis(args)
 
-def info(args: Dict[str, str]) -> None:
+def pcap_summary(args: Dict[str, str]) -> None:
     with console.status(f"[bold cyan] retrieving metadata...[/]", spinner='dots'):
-        summary = Metadata(args).pcap_summary()
+        packets = read_packets(args['<capture.pcap>'])
+        output_file = args['FILE'] if args['-o'] else None
+        summary = Metadata(packets).pcap_summary(output_file)
     console_success(summary)
+
+def pcap_details_export(args: Dict[str, str]) -> None:
+    with console.status(f"[bold cyan] exporting pcap details...[/]", spinner='dots'):
+        packets = read_packets(args['<capture.pcap>'])
+        output_file = args['FILE'] if args['-o'] else PCAP_DETAILS_LOG
+        result = Metadata(packets).export_pcap_details(output_file)
+
+    if result:
+        console_success(f"pcap details exported to {PCAP_DETAILS_LOG}")
+    else:
+        console_error("Failed to export pcap details")
 
 def tcp_scan(args: Dict[str, str]) -> None:
     with console.status(f"[bold cyan] scanning tcp flags...[/]", spinner='dots'):

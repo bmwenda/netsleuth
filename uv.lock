@@ -179,6 +179,12 @@ wheels = [
 ]
 
 [[package]]
+name = "manuf"
+version = "1.1.5"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/0a/a3/9db33765f9d962de4b113c2f07b6d5bab4521ed4feec4cb97cbf18184602/manuf-1.1.5.tar.gz", hash = "sha256:741989728c8ffd0d5c5782376c00270fcd48cf7544f58bf9492a0ef674d433cd", size = 596531, upload-time = "2022-01-08T02:07:00.88Z" }
+
+[[package]]
 name = "markdown-it-py"
 version = "4.3.0"
 source = { registry = "https://pypi.org/simple" }
@@ -257,6 +263,7 @@ source = { editable = "." }
 dependencies = [
     { name = "chardet" },
     { name = "docopt" },
+    { name = "manuf" },
     { name = "mypy" },
     { name = "pyfiglet" },
     { name = "rich" },
@@ -267,6 +274,7 @@ dependencies = [
 requires-dist = [
     { name = "chardet", specifier = ">=7.7.0" },
     { name = "docopt", specifier = ">=0.6.2" },
+    { name = "manuf", specifier = ">=1.1.5" },
     { name = "mypy", specifier = ">=2.4.1" },
     { name = "pyfiglet", specifier = ">=1.0.4" },
     { name = "rich", specifier = ">=15.0.0" },
