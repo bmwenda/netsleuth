@@ -6,7 +6,6 @@ from scapy.all import IP, TCP, UDP
 from scapy.packet import Packet
 
 from netsleuth.reporters.reporter import Reporter
-from netsleuth.utils.console_print import console_error
 from netsleuth.utils.helpers import decode_payload
 from netsleuth.utils.iso_timestamp import iso_ts_from_packet
 
@@ -25,12 +24,17 @@ class Metadata():
         {self.protocol_distribution()}
         {self.busiest_ips()}
         {self.busiest_ports()}
-        Packet sizes over duration: {self.packet_sizes(output_file or self.PACKET_SIZES_OUTFILE)}
+        Packet sizes over duration: {self.packet_sizes(self.PACKET_SIZES_OUTFILE)}
         """
+
+        if output_file is not None:
+            output_path = Path(output_file)
+            output_path.parent.mkdir(parents=True, exist_ok=True)
+            output_path.write_text(summary.rstrip(), encoding='utf-8')
 
         return summary
 
-    def export_pcap_details(self, outfile: str) -> bool:
+    def export_pcap_details(self, outfile: str) -> None:
         headers = ('timestamp', 'idx', 'protocol', 'src_ip', 'dst_ip', 'size', 'payload_text')
         rows = []
 
@@ -57,7 +61,7 @@ class Metadata():
 
             rows.append((timestamp, idx, protocol, src_ip, dst_ip, size, payload_text))
 
-        return Reporter(outfile).to_csv(headers, rows)
+        Reporter(outfile).to_csv(headers, rows)
 
     def total_packets(self) -> int:
         return len(self.packets)
