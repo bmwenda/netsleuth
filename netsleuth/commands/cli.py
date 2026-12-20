@@ -7,6 +7,7 @@ Usage:
     netsleuth detect rpt_conns <capture.pcap>
     netsleuth detect busy_ips <capture.pcap>
     netsleuth detect botnet <capture.pcap>
+    netsleuth detect hardware <capture.pcap>
     netsleuth analyse payload <capture.pcap>
     netsleuth analyse dns queries <capture.pcap>
     netsleuth analyse dns volume <capture.pcap>
@@ -38,6 +39,9 @@ Options:
 # TODO
 """
 - Add comprehensive documentation for docopt Options section
+- Remove any unneeded code
+- Fix obvious or critical bugs
+- Coding style improvments
 """
 
 from struct import pack
@@ -65,6 +69,7 @@ UNUSUAL_PKT_SIZES_LOG = 'tmp/reports/unusual_packet_sizes.log'
 REPEATED_CONNS_LOG = 'tmp/reports/repeated_connections.log'
 BOTNET_LOG = 'tmp/reports/botnet.log'
 BUSY_IP_LOG = 'tmp/reports/busy_ips.log'
+HARDWARE_LOG_FILE = 'tmp/reports/hardware.log'
 PAYLOAD_LOG = 'tmp/reports/payload_analysis.log'
 DNS_QUERIES_LOG = 'tmp/reports/dns_queries.log'
 DNS_VOLUME_LOG = 'tmp/reports/dns_traffic_volume.log'
@@ -105,6 +110,8 @@ def dispatch(args: Dict) -> None:
         return busy_ips_scan(args)
     elif args['botnet']:
         return botnet_scan(args)
+    elif args['hardware']:
+        return hardware_scan(args)
     elif args['payload']:
         return payload_analyse(args)
     elif args['dns'] and args['queries']:
@@ -187,6 +194,16 @@ def botnet_scan(args: Dict[str, str]) -> None:
     summary = f"Analysis completed, found {suspicious_ports} ports with potential coordinated traffic"
     summary += f"\nSee log in {BOTNET_LOG} for analysis" if suspicious_ports > 0 else ''
     console_success(summary)
+
+def hardware_scan(args: Dict[str, str]) -> None:
+    with console.status(f"[bold cyan] detecting network hardware...[/]", spinner='dots'):
+        packets = read_packets(args['<capture.pcap>'])
+        result = Detector(packets).hardware(HARDWARE_LOG_FILE)
+
+    for mac, vendor in result:
+        msg = f"MAC Address: {mac}  Vendor: {vendor}"
+        console_info(msg)
+
 
 def payload_analyse(args: Dict[str, str]) -> None:
     with console.status(f"[bold cyan] analysing packet payloads...[/]", spinner='dots'):

@@ -1,7 +1,8 @@
 from collections import defaultdict
 from typing import Iterator
 
-from scapy.packet import Packet
+import manuf
+from scapy.all import Ether, Packet
 
 from netsleuth.utils.iso_timestamp import iso_ts_from_packet
 from netsleuth.utils.logger import log
@@ -139,3 +140,24 @@ class Detector():
                 suspicious_ports += 1
 
         return suspicious_ports
+
+    def hardware(self, hardware_log_file: str) -> set[tuple[str, str]]:
+        mac_lookup = manuf.MacParser()
+        mac_info: set[tuple[str, str]] = set()
+
+        for packet in self.packets:
+            if not packet.haslayer(Ether): continue
+
+            ether_layer = packet[Ether]
+            src_mac = ether_layer.src
+            dst_mac = ether_layer.dst
+
+            src_vendor = mac_lookup.get_manuf(src_mac)
+            if src_vendor:
+                mac_info.add((src_mac, src_vendor))
+
+            dst_vendor = mac_lookup.get_manuf(dst_mac)
+            if dst_vendor:
+                mac_info.add((dst_mac, dst_vendor))
+
+        return mac_info
