@@ -1,6 +1,6 @@
 from collections import Counter
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Dict, Iterable
 
 from scapy.layers.inet import ICMP, IP, TCP, UDP
 from scapy.packet import Packet
@@ -10,7 +10,7 @@ from netsleuth.utils.helpers import decode_payload
 from netsleuth.utils.iso_timestamp import iso_ts_from_packet
 
 
-class Metadata():
+class Metadata:
     """Compute capture metadata and export packet level reports."""
 
     PACKET_SIZES_OUTFILE = './tmp/reports/packet_sizes.csv'
@@ -21,8 +21,7 @@ class Metadata():
         self.packets = list(packets)
 
     def pcap_summary(self, output_file: str | None = None) -> str:
-        """Build a capture summary and optionally write it as text.
-        """
+        """Build a capture summary and optionally write it as text."""
         summary = f"""
         Number of packets:  {self.total_packets():,}
         {self.protocol_distribution()}
@@ -39,19 +38,33 @@ class Metadata():
         return summary
 
     def export_pcap_details(self, outfile: str) -> None:
-        """Write IPv4 packet details to ``outfile`` as CSV.
-        """
-        headers = ('timestamp', 'idx', 'protocol', 'src_ip', 'dst_ip', 'size', 'payload_text')
+        """Write IPv4 packet details to ``outfile`` as CSV."""
+        headers = (
+            'timestamp',
+            'idx',
+            'protocol',
+            'src_ip',
+            'dst_ip',
+            'size',
+            'payload_text',
+        )
         rows = []
 
         for idx, packet in enumerate(self.packets, start=1):
-            if not packet.haslayer(IP): continue
+            if not packet.haslayer(IP):
+                continue
 
             timestamp = iso_ts_from_packet(packet)
             size = len(packet)
             src_ip = packet[IP].src
             dst_ip = packet[IP].dst
-            protocol = 'TCP' if packet.haslayer(TCP) else 'UDP' if packet.haslayer(UDP) else 'Other'
+            protocol = (
+                'TCP'
+                if packet.haslayer(TCP)
+                else 'UDP'
+                if packet.haslayer(UDP)
+                else 'Other'
+            )
             payload_text = ''
 
             if packet.haslayer(TCP) or packet.haslayer(UDP):
@@ -88,7 +101,7 @@ class Metadata():
 
         Reporter(out_file).to_csv(headers, rows)
 
-        return f"saved in {out_file}"
+        return f'saved in {out_file}'
 
     def protocol_distribution(self) -> str:
         """Return counts and percentages for IP, TCP, UDP, ICMP, and other IP traffic."""
@@ -97,7 +110,8 @@ class Metadata():
         result = ''
 
         for pkt in self.packets:
-            if not pkt.haslayer(IP): continue
+            if not pkt.haslayer(IP):
+                continue
 
             total_ip += 1
 
@@ -111,18 +125,18 @@ class Metadata():
                 protocols['other'] += 1
 
         formatted_lines = []
-        formatted_lines.append("Protocol distribution (IP only):")
+        formatted_lines.append('Protocol distribution (IP only):')
 
-        for proto in protocols.keys():
+        for proto in protocols:
             total = protocols.get(proto, 0)
             if total_ip > 0:
                 percent = (total / total_ip) * 100
             else:
                 percent = 0.0
 
-            formatted_lines.append(f"\t\t{proto}: {total:,} ({percent:5.2f}%)")
-        formatted_lines.append(f"\t\tTotal IP packets: {total_ip:,}")
-        result = "\n".join(formatted_lines)
+            formatted_lines.append(f'\t\t{proto}: {total:,} ({percent:5.2f}%)')
+        formatted_lines.append(f'\t\tTotal IP packets: {total_ip:,}')
+        result = '\n'.join(formatted_lines)
 
         return result
 
@@ -132,23 +146,26 @@ class Metadata():
         dest: Counter[str] = Counter()
 
         for pkt in self.packets:
-            if not pkt.haslayer(IP): continue
+            if not pkt.haslayer(IP):
+                continue
 
             src[pkt[IP].src] += 1
             dest[pkt[IP].dst] += 1
 
         formatted_lines = []
-        formatted_lines.append(f"Top {self.TOP_K_SERVERS} Source IPs (busiest senders)")
+        formatted_lines.append(f'Top {self.TOP_K_SERVERS} Source IPs (busiest senders)')
 
         for ip, total in self._top_k_SERVERS(src):
-            formatted_lines.append(f"\t\t{ip:>15}  {total:7,d}")
+            formatted_lines.append(f'\t\t{ip:>15}  {total:7,d}')
 
-        formatted_lines.append(f"\tTop {self.TOP_K_SERVERS} Source IPs (busiest receivers)")
+        formatted_lines.append(
+            f'\tTop {self.TOP_K_SERVERS} Source IPs (busiest receivers)'
+        )
 
         for ip, total in self._top_k_SERVERS(dest):
-            formatted_lines.append(f"\t\t{ip:>15}  {total:7,d}")
+            formatted_lines.append(f'\t\t{ip:>15}  {total:7,d}')
 
-        return "\n".join(formatted_lines)
+        return '\n'.join(formatted_lines)
 
     def busiest_ports(self) -> str:
         """Return the most common TCP and UDP destination ports."""
@@ -161,14 +178,15 @@ class Metadata():
             elif pkt.haslayer(UDP):
                 dst_ports[pkt[UDP].dport] += 1
 
-        result.append(f"Top {self.TOP_K_PORTS} destination ports")
+        result.append(f'Top {self.TOP_K_PORTS} destination ports')
 
         for port, count in dst_ports.most_common(self.TOP_K_PORTS):
-            result.append(f"\t\t{port:>5}  {count:7,d}")
+            result.append(f'\t\t{port:>5}  {count:7,d}')
 
-        return "\n".join(result)
+        return '\n'.join(result)
 
-
-    def _top_k_SERVERS(self, counter: Dict[str, int]) -> list[tuple[str, int]]:
+    def _top_k_SERVERS(self, counter: dict[str, int]) -> list[tuple[str, int]]:
         """Return up to ``TOP_K_SERVERS`` entries by count, then key."""
-        return sorted(counter.items(), key=lambda kv: (-kv[1], kv[0]))[:self.TOP_K_SERVERS]
+        return sorted(counter.items(), key=lambda kv: (-kv[1], kv[0]))[
+            : self.TOP_K_SERVERS
+        ]

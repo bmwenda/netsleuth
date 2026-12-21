@@ -1,6 +1,7 @@
 import csv
+from collections.abc import Iterable, Sequence
 from pathlib import Path
-from typing import Iterable, Sequence
+
 
 class Reporter:
     def __init__(self, out_file: str) -> None:
