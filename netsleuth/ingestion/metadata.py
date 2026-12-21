@@ -11,6 +11,8 @@ from netsleuth.utils.iso_timestamp import iso_ts_from_packet
 
 
 class Metadata():
+    """Compute capture metadata and export packet level reports."""
+
     PACKET_SIZES_OUTFILE = './tmp/reports/packet_sizes.csv'
     TOP_K_SERVERS = 5
     TOP_K_PORTS = 10
@@ -19,6 +21,8 @@ class Metadata():
         self.packets = list(packets)
 
     def pcap_summary(self, output_file: str | None = None) -> str:
+        """Build a capture summary and optionally write it as text.
+        """
         summary = f"""
         Number of packets:  {self.total_packets():,}
         {self.protocol_distribution()}
@@ -35,6 +39,8 @@ class Metadata():
         return summary
 
     def export_pcap_details(self, outfile: str) -> None:
+        """Write IPv4 packet details to ``outfile`` as CSV.
+        """
         headers = ('timestamp', 'idx', 'protocol', 'src_ip', 'dst_ip', 'size', 'payload_text')
         rows = []
 
@@ -64,9 +70,14 @@ class Metadata():
         Reporter(outfile).to_csv(headers, rows)
 
     def total_packets(self) -> int:
+        """Return the number of packets stored by this instance."""
         return len(self.packets)
 
     def packet_sizes(self, out_file: str) -> str:
+        """Export every packet's timestamp and byte size as CSV.
+
+        Returns a message naming the output file.
+        """
         rows = []
 
         for pkt in self.packets:
@@ -80,6 +91,7 @@ class Metadata():
         return f"saved in {out_file}"
 
     def protocol_distribution(self) -> str:
+        """Return counts and percentages for IP, TCP, UDP, ICMP, and other IP traffic."""
         protocols: Counter[str] = Counter()
         total_ip = 0
         result = ''
@@ -115,6 +127,7 @@ class Metadata():
         return result
 
     def busiest_ips(self) -> str:
+        """Return the top source and destination IPv4 addresses by packet count."""
         src: Counter[str] = Counter()
         dest: Counter[str] = Counter()
 
@@ -138,6 +151,7 @@ class Metadata():
         return "\n".join(formatted_lines)
 
     def busiest_ports(self) -> str:
+        """Return the most common TCP and UDP destination ports."""
         dst_ports: Counter[str] = Counter()
         result = []
 
@@ -156,4 +170,5 @@ class Metadata():
 
 
     def _top_k_SERVERS(self, counter: Dict[str, int]) -> list[tuple[str, int]]:
+        """Return up to ``TOP_K_SERVERS`` entries by count, then key."""
         return sorted(counter.items(), key=lambda kv: (-kv[1], kv[0]))[:self.TOP_K_SERVERS]

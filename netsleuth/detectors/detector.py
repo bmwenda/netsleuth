@@ -11,13 +11,13 @@ from netsleuth.utils.logger import log
 
 
 class Detector():
+    """Detect selected traffic patterns in a packet iterator."""
 
     def __init__(self, packets: Iterator[Packet]) -> None:
         self.packets = packets
 
     def tcp_flags_scan(self, tcp_scan_log_file: str) -> int:
-        """Detect suspicious TCP flags
-        SYN without ACK or FIN without ACK
+        """Log TCP packets with only SYN or only FIN set, and return their count.
         """
         suspicious_flags = 0
         for i, packet in enumerate(self.packets, start=1):
@@ -38,6 +38,10 @@ class Detector():
         return suspicious_flags
 
     def unusual_pkt_sizes(self, unusual_pkt_sizes_log_file: str, min_bytes=40, max_bytes=1500) -> int:
+        """Log packets smaller than ``min_bytes`` or larger than ``max_bytes``.
+
+        Returns the number of packets outside the bounds.
+        """
         unusual_sizes = 0
 
         for i, packet in enumerate(self.packets, start=1):
@@ -54,6 +58,11 @@ class Detector():
         return unusual_sizes
 
     def repeated_connections(self, repeated_conns_log_file: str, conns_threshold=10) -> int:
+        """Log TCP source/destination/port groups above the packet threshold.
+
+        Returns the number of distinct connection tuples whose packet count is
+        greater than ``conns_threshold``.
+        """
         stats: dict = defaultdict(lambda: {
             'count': 0,
             'first_timestamp': None,
@@ -95,7 +104,8 @@ class Detector():
         return repeated_attempts
 
     def busy_ips(self, busy_ip_log_file: str, timespan=0.5, size_threshold=50) -> int:
-        """Detect IPs generating high traffic volumes within a short timespan."""
+        """Log source IPs with high TCP volume in a short interval.
+        """
         ip_traffic = defaultdict(list)
         busy_count = 0
 
@@ -119,7 +129,10 @@ class Detector():
         return busy_count
 
     def botnet(self, botnet_log_file: str, unique_ips_threshold=5, traffic_threshold=50) -> int:
-        """Detect potential coordinated traffic from multiple source IPs."""
+        """Log destination ports contacted by many IPs within a short interval.
+
+        Returns the number of reported ports.
+        """
         ip_traffic = defaultdict(list)
         suspicious_ports = 0
 
@@ -144,6 +157,8 @@ class Detector():
         return suspicious_ports
 
     def hardware(self, hardware_log_file: str) -> set[tuple[str, str]]:
+        """Return known vendors for source and destination Ethernet MACs.
+        """
         mac_lookup = manuf.MacParser()
         mac_info: set[tuple[str, str]] = set()
 

@@ -18,7 +18,7 @@ from netsleuth.utils.logger import log
 # TODO:
 """
 1. [x] Standardise Scapy layer access to use layer classes
-2. All functions to have accurate docstrings
+2. [x] Add accurate docstrings to all functions
 3. Standardise formatting, styles etc
 4. Check for obvious and critical bugs
 5. Code improvements, diomatic python etc
@@ -26,6 +26,7 @@ from netsleuth.utils.logger import log
 """
 
 class Analyser():
+    """Run packet and DNS analyses over a supplied packet iterable."""
 
     DNS_QUERY_THRESHOLD = 10
     DNS_TTL_THRESHOLD = 300
@@ -44,6 +45,10 @@ class Analyser():
 
     # TODO: Detect signatures for common payloads with regex
     def payload_analyser(self, payload_log_file: str) -> Dict[str, int]:
+        """Decode and log non-empty TCP/UDP payloads in IP packets.
+
+        Returns the total number of packets and number of packets containing payload.
+        """
         total = 0
         with_payload = 0
 
@@ -79,6 +84,10 @@ class Analyser():
         return { "total_packets": total, "with_payload": with_payload }
 
     def dns_queries(self, dns_queries_log: str) -> Dict[str, int]:
+        """Log DNS query and response records.
+
+        Returns query packet count and DNS answers record count
+        """
         queries = 0
         responses = 0
 
@@ -119,7 +128,12 @@ class Analyser():
         return { "queries": queries, "responses": responses }
 
     def dns_traffic_volume(self, dns_traffic_log) -> tuple[int, defaultdict[str, int]]:
-        """Report source IPs that exceed DNS query volume threshold."""
+        """Count DNS query packets by IPv4 source and log high-volume sources.
+
+        A source is high-volume when its count is greater than
+        ``DNS_QUERY_THRESHOLD``. Returns the source count and a mapping of
+        every observed source to its query count.
+        """
         dns_queries: defaultdict[str, int] = defaultdict(int)
         suspicious_count = 0
 
@@ -138,7 +152,10 @@ class Analyser():
         return suspicious_count, dns_queries
 
     def dns_ttl(self, dns_ttl_log: str, threshold=300) -> int:
-        """Find DNS responses with short TTL"""
+        """Log DNS answer records whose TTL is below the threshold.
+
+        Returns the number of matching answer records.
+        """
         found = 0
 
         for packet in self.packets:
@@ -155,6 +172,7 @@ class Analyser():
         return found
 
     def dns_nxdomain(self, nx_domain_log: str) -> int:
+        """Log DNS responses with NXDOMAIN status and return their count."""
         nxdomain_count = 0
 
         for packet in self.packets:
@@ -177,6 +195,10 @@ class Analyser():
         return nxdomain_count
 
     def dns_query_names(self, dns_qry_names_log: str, threshold=20) -> int:
+        """Log DNS query names longer than the configured character limit.
+
+        Returns the number of matching query packets.
+        """
         large_names = 0
 
         for packet in self.packets:
@@ -200,7 +222,11 @@ class Analyser():
         return large_names
 
     def dns_uncommon_tlds(self, uncommon_tlds=set()) -> defaultdict[str, int]:
-        """Find uncommon TLDs in DNS requests"""
+        """Count DNS queries whose final label is in the watched TLD set.
+
+        The watched set combines ``UNCOMMON_TLDS`` with ``uncommon_tlds``.
+        Returns counts keyed by TLD suffix`.
+        """
         found_tlds: defaultdict[str, int] = defaultdict(int)
         watched_tlds = uncommon_tlds | self.UNCOMMON_TLDS
 
@@ -227,6 +253,8 @@ class Analyser():
         return found_tlds
 
     def dns_req_resp_correlation(self, correlation_log: str) -> int:
+        """Log IP packets matching addresses from captured DNS responses.
+        """
         packets = list(self.packets) # Careful, in memory!
         resolved_ips = defaultdict(set)
 
@@ -276,6 +304,8 @@ class Analyser():
         return found
 
     def dns_resolvers(self, dns_servers_log: str, check_dns_port=True, allowed_resolvers=None) -> str:
+        """Summarise DNS query destinations and optionally check an allow list.
+        """
         if allowed_resolvers is None:
             allowed_resolvers = set()
 
@@ -339,6 +369,8 @@ class Analyser():
         return summary
 
     def dns_flux(self, flux_log: str, window_size=60, ip_threshold=5, ttl_threshold=300, allow_list=None) -> list[Dict[str, Any]]:
+        """Find domains with high DNS answer-address diversity.
+        """
         if allow_list is None:
             allow_list = set()
 
