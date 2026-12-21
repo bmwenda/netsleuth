@@ -75,7 +75,7 @@ class Metadata:
                     try:
                         decoded = decode_payload(payload)
                         payload_text = decoded.replace('\x00', '')
-                    except Exception:
+                    except LookupError:
                         payload_text = 'Undecodable Payload'
 
             rows.append((timestamp, idx, protocol, src_ip, dst_ip, size, payload_text))
@@ -94,8 +94,8 @@ class Metadata:
         rows = []
 
         for pkt in self.packets:
-            time_stamp = iso_ts_from_packet(pkt)
-            rows.append((time_stamp, len(pkt)))
+            timestamp = iso_ts_from_packet(pkt)
+            rows.append((timestamp, len(pkt)))
 
         headers = ('timestamp_utc', 'size_bytes')
 
@@ -107,7 +107,6 @@ class Metadata:
         """Return counts and percentages for IP, TCP, UDP, ICMP, and other IP traffic."""
         protocols: Counter[str] = Counter()
         total_ip = 0
-        result = ''
 
         for pkt in self.packets:
             if not pkt.haslayer(IP):
@@ -124,21 +123,14 @@ class Metadata:
             else:
                 protocols['other'] += 1
 
-        formatted_lines = []
-        formatted_lines.append('Protocol distribution (IP only):')
+        formatted_lines = ['Protocol distribution (IP only):']
 
-        for proto in protocols:
-            total = protocols.get(proto, 0)
-            if total_ip > 0:
-                percent = (total / total_ip) * 100
-            else:
-                percent = 0.0
+        for proto, total in protocols.items():
+            percent = (total / total_ip) * 100 if total_ip else 0.0
 
             formatted_lines.append(f'\t\t{proto}: {total:,} ({percent:5.2f}%)')
         formatted_lines.append(f'\t\tTotal IP packets: {total_ip:,}')
-        result = '\n'.join(formatted_lines)
-
-        return result
+        return '\n'.join(formatted_lines)
 
     def busiest_ips(self) -> str:
         """Return the top source and destination IPv4 addresses by packet count."""
@@ -152,24 +144,23 @@ class Metadata:
             src[pkt[IP].src] += 1
             dest[pkt[IP].dst] += 1
 
-        formatted_lines = []
-        formatted_lines.append(f'Top {self.TOP_K_SERVERS} Source IPs (busiest senders)')
+        formatted_lines = [f'Top {self.TOP_K_SERVERS} Source IPs (busiest senders)']
 
-        for ip, total in self._top_k_SERVERS(src):
+        for ip, total in self._top_k_servers(src):
             formatted_lines.append(f'\t\t{ip:>15}  {total:7,d}')
 
         formatted_lines.append(
             f'\tTop {self.TOP_K_SERVERS} Source IPs (busiest receivers)'
         )
 
-        for ip, total in self._top_k_SERVERS(dest):
+        for ip, total in self._top_k_servers(dest):
             formatted_lines.append(f'\t\t{ip:>15}  {total:7,d}')
 
         return '\n'.join(formatted_lines)
 
     def busiest_ports(self) -> str:
         """Return the most common TCP and UDP destination ports."""
-        dst_ports: Counter[str] = Counter()
+        dst_ports: Counter[int] = Counter()
         result = []
 
         for pkt in self.packets:
@@ -185,7 +176,7 @@ class Metadata:
 
         return '\n'.join(result)
 
-    def _top_k_SERVERS(self, counter: dict[str, int]) -> list[tuple[str, int]]:
+    def _top_k_servers(self, counter: Counter[str]) -> list[tuple[str, int]]:
         """Return up to ``TOP_K_SERVERS`` entries by count, then key."""
         return sorted(counter.items(), key=lambda kv: (-kv[1], kv[0]))[
             : self.TOP_K_SERVERS

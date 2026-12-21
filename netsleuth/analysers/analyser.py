@@ -2,7 +2,7 @@ import ipaddress
 import statistics
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator
-from typing import Any
+from typing import Any, ClassVar
 
 from scapy.layers.dns import DNS, DNSQR, DNSRR
 from scapy.layers.inet import IP, TCP, UDP
@@ -20,8 +20,8 @@ from netsleuth.utils.logger import log
 2. [x] Add accurate docstrings to all functions
 3. [x] Standardise formatting and style across packet-processing modules
 4. [x] Check for obvious and critical bugs
-5. Code improvements, diomatic python etc
-6. Remove unwanted code
+5. [x] Code improvements, idiomatic Python
+6. [x] Remove unwanted code
 """
 
 
@@ -33,7 +33,7 @@ class Analyser:
     DNS_QUERY_NAME_THRESHOLD = 20
     DNS_PORT = 53
     SECONDARY_IP_THRESHOLD_MAX = 3
-    UNCOMMON_TLDS = UNCOMMON_TLDS = {
+    UNCOMMON_TLDS: ClassVar[set[str]] = {
         '.xyz',
         '.top',
         '.info',
@@ -69,6 +69,13 @@ class Analyser:
                 break
             yield answer
 
+    @staticmethod
+    def _dns_name(name: bytes | str) -> str:
+        """Decode a DNS name and remove its trailing root label."""
+        if isinstance(name, bytes):
+            name = name.decode(errors='ignore')
+        return str(name).rstrip('.')
+
     # TODO: Detect signatures for common payloads with regex
     def payload_analyser(self, payload_log_file: str) -> dict[str, int]:
         """Decode and log non-empty TCP/UDP payloads in IP packets.
@@ -103,7 +110,7 @@ class Analyser:
                         msg = f'[{pkt_timestamp}] frame={i} {proto} {src_ip}:{src_port} -> {dst_ip}:{dst_port} payload decoded:\n{decoded}\n'
                         log(payload_log_file, msg)
 
-                    except Exception as e:
+                    except LookupError as e:
                         error = f'[{pkt_timestamp}] frame={i} {proto} {src_ip}:{src_port} -> {dst_ip}:{dst_port} error encoding payload: {e} len={len(payload)}'
                         log(payload_log_file, error)
 
@@ -124,11 +131,7 @@ class Analyser:
             dns_data = packet[DNS]
 
             if dns_data.qd and dns_data.qr == 0:  # A readable DNS query
-                try:
-                    qname = dns_data[DNSQR].qname.decode(errors='ignore').rstrip('.')
-                except Exception:
-                    qname = str(dns_data[DNSQR].qname)
-
+                qname = self._dns_name(dns_data[DNSQR].qname)
                 qry_msg = f'DNS query: {qname}'
                 console_info(qry_msg)
                 log(dns_queries_log, qry_msg)
@@ -137,11 +140,7 @@ class Analyser:
 
             if dns_data.an and dns_data.qr == 1:  # A readable DNS response
                 for rr in self._dns_answers(dns_data):
-                    try:
-                        rr_name = rr.rrname.decode(errors='ignore').rstrip('.')
-                    except Exception:
-                        rr_name = str(rr.rrname)
-
+                    rr_name = self._dns_name(rr.rrname)
                     rsp_msg = f'\tDNS response: {rr_name} -> {rr.rdata}'
                     console_info(rsp_msg)
                     log(dns_queries_log, rsp_msg)
@@ -150,7 +149,9 @@ class Analyser:
 
         return {'queries': queries, 'responses': responses}
 
-    def dns_traffic_volume(self, dns_traffic_log) -> tuple[int, defaultdict[str, int]]:
+    def dns_traffic_volume(
+        self, dns_traffic_log: str
+    ) -> tuple[int, defaultdict[str, int]]:
         """Count DNS query packets by IP source and log high-volume sources.
 
         A source is high-volume when its count is greater than
@@ -194,15 +195,22 @@ class Analyser:
         found = 0
 
         for packet in self.packets:
-            if packet.haslayer(DNS) and packet[DNS].an and packet[DNS].qr == 1:
-                for answer in packet[DNS].an:
-                    if isinstance(answer, DNSRR):
-                        if answer.ttl < threshold:
-                            msg = f'Short TTL: {answer.rrname.decode(errors="ignore")} -> TTL: {answer.ttl}'
-                            console_info(msg)
-                            log(dns_ttl_log, msg)
+            if not packet.haslayer(DNS):
+                continue
 
-                            found += 1
+            dns_data = packet[DNS]
+            if not (dns_data.an and dns_data.qr == 1):
+                continue
+
+            for answer in self._dns_answers(dns_data):
+                if answer.ttl >= threshold:
+                    continue
+
+                name = self._dns_name(answer.rrname)
+                msg = f'Short TTL: {name} -> TTL: {answer.ttl}'
+                console_info(msg)
+                log(dns_ttl_log, msg)
+                found += 1
 
         return found
 
@@ -219,11 +227,7 @@ class Analyser:
             if (
                 dns_data.qd and dns_data.qr == 1 and dns_data.rcode == 3
             ):  # rcode 3 is nx domain response
-                try:
-                    qname = dns_data[DNSQR].qname.decode(errors='ignore').rstrip('.')
-                except Exception:
-                    qname = str(dns_data[DNSQR].qname)
-
+                qname = self._dns_name(dns_data[DNSQR].qname)
                 msg = f'NXDomain: {qname}'
                 console_info(msg)
                 log(nx_domain_log, msg)
@@ -251,11 +255,7 @@ class Analyser:
             dns_data = packet[DNS]
 
             if dns_data.qr == 0 and dns_data.qd:
-                try:
-                    qname = dns_data[DNSQR].qname.decode(errors='ignore').rstrip('.')
-                except Exception:
-                    qname = str(dns_data[DNSQR].qname)
-
+                qname = self._dns_name(dns_data[DNSQR].qname)
                 if len(qname) > threshold:
                     msg = f'Large query name: {qname}, length: {len(qname)}'
                     console_info(msg)
@@ -265,11 +265,13 @@ class Analyser:
 
         return large_names
 
-    def dns_uncommon_tlds(self, uncommon_tlds=None) -> defaultdict[str, int]:
+    def dns_uncommon_tlds(
+        self, uncommon_tlds: set[str] | None = None
+    ) -> defaultdict[str, int]:
         """Count DNS queries whose final label is in the watched TLD set.
 
         The watched set combines ``UNCOMMON_TLDS`` with ``uncommon_tlds``.
-        Returns counts keyed by TLD suffix`.
+        Returns counts keyed by TLD suffix.
         """
         if uncommon_tlds is None:
             uncommon_tlds = set()
@@ -283,11 +285,7 @@ class Analyser:
             dns_data = packet[DNS]
 
             if dns_data.qd and dns_data.qr == 0:
-                try:
-                    qname = dns_data[DNSQR].qname.decode(errors='ignore').rstrip('.')
-                except Exception:
-                    qname = str(dns_data[DNSQR].qname).rstrip('.')
-
+                qname = self._dns_name(dns_data[DNSQR].qname)
                 if not qname:
                     continue
 
@@ -352,14 +350,17 @@ class Analyser:
         return found
 
     def dns_resolvers(
-        self, dns_servers_log: str, check_dns_port=True, allowed_resolvers=None
+        self,
+        dns_servers_log: str,
+        check_dns_port: bool = True,
+        allowed_resolvers: set[str] | None = None,
     ) -> str:
         """Summarise DNS query destinations and optionally check an allow list."""
         if allowed_resolvers is None:
             allowed_resolvers = set()
 
-        queries_by_server = defaultdict(int)  # No. of queries per server
-        clients_by_server = defaultdict(set)  # Clients querying each server
+        queries_by_server: defaultdict[str, int] = defaultdict(int)
+        clients_by_server: defaultdict[str, set[str]] = defaultdict(set)
 
         for packet in self.packets:
             if not packet.haslayer(DNS):
@@ -425,11 +426,10 @@ class Analyser:
 
     def dns_flux(
         self,
-        flux_log: str,
-        window_size=60,
-        ip_threshold=5,
-        ttl_threshold=300,
-        allow_list=None,
+        window_size: float = 60,
+        ip_threshold: int = 5,
+        ttl_threshold: int = 300,
+        allow_list: set[str] | None = None,
     ) -> list[dict[str, Any]]:
         """Find domains with high DNS answer-address diversity."""
         if allow_list is None:
@@ -450,10 +450,7 @@ class Analyser:
                 if rr.type not in (1, 28):
                     continue  # A, AAAA records only
 
-                try:
-                    domain = rr.rrname.decode(errors='ignore').rstrip('.').lower()
-                except (AttributeError, UnicodeError):
-                    domain = str(rr.rrname).rstrip('.').lower()
+                domain = self._dns_name(rr.rrname).lower()
 
                 timestamp = float(getattr(packet, 'time', 0.0))
                 ip = str(rr.rdata)
@@ -479,8 +476,8 @@ class Analyser:
 
             left = 0
             best_unique_ip_count = 0
-            best_window = (None, None)
-            ip_counts: dict[str, int] = Counter()
+            best_window: tuple[float | None, float | None] = (None, None)
+            ip_counts: Counter[str] = Counter()
 
             for right in range(len(items)):
                 current_timestamp, current_ip, _ = items[right]
@@ -531,5 +528,5 @@ class Analyser:
     def _is_private_ip(ip: str) -> bool:
         try:
             return ipaddress.ip_address(ip).is_private
-        except Exception:
+        except ValueError:
             return False

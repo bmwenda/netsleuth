@@ -82,7 +82,6 @@ UNUSUAL_PKT_SIZES_LOG = 'tmp/reports/unusual_packet_sizes.log'
 REPEATED_CONNS_LOG = 'tmp/reports/repeated_connections.log'
 BOTNET_LOG = 'tmp/reports/botnet.log'
 BUSY_IP_LOG = 'tmp/reports/busy_ips.log'
-HARDWARE_LOG_FILE = 'tmp/reports/hardware.log'
 PAYLOAD_LOG = 'tmp/reports/payload_analysis.log'
 DNS_QUERIES_LOG = 'tmp/reports/dns_queries.log'
 DNS_VOLUME_LOG = 'tmp/reports/dns_traffic_volume.log'
@@ -233,7 +232,7 @@ def botnet_scan(args: dict[str, str]) -> None:
 def vendors_scan(args: dict[str, str]) -> None:
     with console.status('[bold cyan] detecting network hardware...[/]', spinner='dots'):
         packets = read_packets(args['<capture.pcap>'])
-        result = Detector(packets).hardware(HARDWARE_LOG_FILE)
+        result = Detector(packets).hardware()
 
     for mac, vendor in result:
         msg = f'MAC Address: {mac}  Vendor: {vendor}'
@@ -353,7 +352,7 @@ def dns_resolvers_scan(args: dict[str, str]) -> None:
 def dns_flux_analysis(args: dict[str, str]) -> None:
     with console.status('[bold cyan] analysing DNS flux...[/]', spinner='dots'):
         packets = read_packets(args['<capture.pcap>'])
-        result = Analyser(packets).dns_flux(DNS_FLUX_LOG)
+        result = Analyser(packets).dns_flux()
 
     if not result:
         console_success('No potential fast flux domains found')

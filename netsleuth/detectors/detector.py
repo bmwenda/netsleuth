@@ -1,5 +1,6 @@
 from collections import defaultdict
 from collections.abc import Iterator
+from dataclasses import dataclass
 
 import manuf
 from scapy.layers.inet import IP, TCP
@@ -8,6 +9,19 @@ from scapy.packet import Packet
 
 from netsleuth.utils.iso_timestamp import iso_ts_from_packet
 from netsleuth.utils.logger import log
+
+TCP_SYN_FLAG = 0x02
+TCP_FIN_FLAG = 0x01
+TCP_ACK_FLAG = 0x10
+
+
+@dataclass(slots=True)
+class _ConnectionStats:
+    count: int = 0
+    first_timestamp: str | None = None
+    last_timestamp: str | None = None
+    first_frame: int | None = None
+    last_frame: int | None = None
 
 
 class Detector:
@@ -23,14 +37,14 @@ class Detector:
             if packet.haslayer(TCP):
                 flags = packet[TCP].flags
 
-                if flags & 0x02 and not flags & 0x10: # SYN only
+                if (flags & TCP_SYN_FLAG) and not (flags & TCP_ACK_FLAG):
                     time_stamp = iso_ts_from_packet(packet)
                     msg = (
                         f'[{time_stamp}] frame={i} SYN without ACK: {packet.summary()}'
                     )
                     log(tcp_scan_log_file, msg)
                     suspicious_flags += 1
-                elif flags & 0x01 and not flags & 0x10: # FIN only
+                elif (flags & TCP_FIN_FLAG) and not (flags & TCP_ACK_FLAG):
                     time_stamp = iso_ts_from_packet(packet)
                     msg = (
                         f'[{time_stamp}] frame={i} FIN without ACK: {packet.summary()}'
@@ -70,14 +84,8 @@ class Detector:
         Returns the number of distinct connection tuples whose SYN-attempt
         count is greater than ``conns_threshold``.
         """
-        stats: dict = defaultdict(
-            lambda: {
-                'count': 0,
-                'first_timestamp': None,
-                'last_timestamp': None,
-                'first_frame': None,
-                'last_frame': None,
-            }
+        stats: defaultdict[tuple[str, str, int], _ConnectionStats] = defaultdict(
+            _ConnectionStats
         )
         repeated_attempts = 0
 
@@ -85,7 +93,7 @@ class Detector:
         for i, packet in enumerate(self.packets, start=1):
             if packet.haslayer(IP) and packet.haslayer(TCP):
                 flags = packet[TCP].flags
-                if not flags & 0x02 or flags & 0x10:
+                if not (flags & TCP_SYN_FLAG) or flags & TCP_ACK_FLAG:
                     continue
 
                 src_ip = packet[IP].src
@@ -94,22 +102,22 @@ class Detector:
                 key = (src_ip, dst_ip, dst_port)
 
                 stat = stats[key]
-                stat['count'] += 1
+                stat.count += 1
                 pkt_timestamp = iso_ts_from_packet(packet)
 
-                if stat['first_timestamp'] is None:
-                    stat['first_timestamp'] = pkt_timestamp
-                    stat['first_frame'] = i
-                stat['last_timestamp'] = pkt_timestamp
-                stat['last_frame'] = i
+                if stat.first_timestamp is None:
+                    stat.first_timestamp = pkt_timestamp
+                    stat.first_frame = i
+                stat.last_timestamp = pkt_timestamp
+                stat.last_frame = i
 
         for (src_ip, dst_ip, dst_port), stat in stats.items():
-            if stat['count'] > conns_threshold:
+            if stat.count > conns_threshold:
                 msg = (
-                    f'[{stat["first_timestamp"]}..{stat["last_timestamp"]}] '
-                    f'frames={stat["first_frame"]}..{stat["last_frame"]} '
+                    f'[{stat.first_timestamp}..{stat.last_timestamp}] '
+                    f'frames={stat.first_frame}..{stat.last_frame} '
                     f'Repeated connection attempts: {src_ip} -> {dst_ip}:{dst_port} '
-                    f'({stat["count"]} SYN packets)'
+                    f'({stat.count} SYN packets)'
                 )
                 log(repeated_conns_log_file, msg)
                 repeated_attempts += 1
@@ -118,15 +126,14 @@ class Detector:
 
     def busy_ips(self, busy_ip_log_file: str, timespan=0.5, size_threshold=50) -> int:
         """Log source IPs with high TCP volume in a short interval."""
-        ip_traffic = defaultdict(list)
+        traffic_by_ip: defaultdict[str, list[float]] = defaultdict(list)
         busy_count = 0
 
         for packet in self.packets:
             if packet.haslayer(IP) and packet.haslayer(TCP):
-                ip_traffic[packet[IP].src].append((packet[TCP].dport, packet[TCP].time))
+                traffic_by_ip[packet[IP].src].append(float(packet[TCP].time))
 
-        for ip, traffic in ip_traffic.items():
-            traffic_times = [float(timestamp) for _, timestamp in traffic]
+        for ip, traffic_times in traffic_by_ip.items():
             ts = max(traffic_times) - min(traffic_times)
 
             if len(traffic_times) > size_threshold and ts < timespan:
@@ -147,16 +154,18 @@ class Detector:
 
         Returns the number of reported ports.
         """
-        ip_traffic = defaultdict(list)
+        traffic_by_port: defaultdict[int, list[tuple[str, float]]] = defaultdict(list)
         suspicious_ports = 0
 
         for packet in self.packets:
             if packet.haslayer(IP) and packet.haslayer(TCP):
-                ip_traffic[packet[TCP].dport].append((packet[IP].src, packet.time))
+                traffic_by_port[packet[TCP].dport].append(
+                    (packet[IP].src, float(packet.time))
+                )
 
-        for port, traffic in ip_traffic.items():
+        for port, traffic in traffic_by_port.items():
             unique_ips = {ip for ip, _ in traffic}
-            traffic_times = [float(timestamp) for _, timestamp in traffic]
+            traffic_times = [timestamp for _, timestamp in traffic]
             timespan = max(traffic_times) - min(traffic_times)
 
             if len(unique_ips) > unique_ips_threshold and timespan < traffic_threshold:
@@ -170,7 +179,7 @@ class Detector:
 
         return suspicious_ports
 
-    def hardware(self, hardware_log_file: str) -> set[tuple[str, str]]:
+    def hardware(self) -> set[tuple[str, str]]:
         """Return known vendors for source and destination Ethernet MACs."""
         mac_lookup = manuf.MacParser()
         mac_info: set[tuple[str, str]] = set()
