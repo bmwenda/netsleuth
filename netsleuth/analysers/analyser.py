@@ -1,11 +1,12 @@
 import ipaddress
 import statistics
 from collections import Counter, defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from typing import Any
 
 from scapy.layers.dns import DNS, DNSQR, DNSRR
 from scapy.layers.inet import IP, TCP, UDP
+from scapy.layers.inet6 import IPv6
 from scapy.packet import Packet
 
 from netsleuth.utils.console_print import console_info
@@ -18,7 +19,7 @@ from netsleuth.utils.logger import log
 1. [x] Standardise Scapy layer access to use layer classes
 2. [x] Add accurate docstrings to all functions
 3. [x] Standardise formatting and style across packet-processing modules
-4. Check for obvious and critical bugs
+4. [x] Check for obvious and critical bugs
 5. Code improvements, diomatic python etc
 6. Remove unwanted code
 """
@@ -49,6 +50,24 @@ class Analyser:
 
     def __init__(self, packets: Iterable[Packet]) -> None:
         self.packets = packets
+
+    @staticmethod
+    def _ip_addresses(packet: Packet) -> tuple[str, str] | None:
+        """Return source and destination addresses for an IPv4/IPv6 packet."""
+        if packet.haslayer(IP):
+            return packet[IP].src, packet[IP].dst
+        if packet.haslayer(IPv6):
+            return packet[IPv6].src, packet[IPv6].dst
+        return None
+
+    @staticmethod
+    def _dns_answers(dns_data: DNS) -> Iterator[DNSRR]:
+        """Yield answer records from Scapy's linked DNS answer layers."""
+        for index in range(1, int(dns_data.ancount or 0) + 1):
+            answer = dns_data.getlayer(DNSRR, nb=index)
+            if not isinstance(answer, DNSRR):
+                break
+            yield answer
 
     # TODO: Detect signatures for common payloads with regex
     def payload_analyser(self, payload_log_file: str) -> dict[str, int]:
@@ -117,25 +136,22 @@ class Analyser:
                 queries += 1
 
             if dns_data.an and dns_data.qr == 1:  # A readable DNS response
-                # Iterate over all answer records
-                for i in range(int(dns_data.ancount or 0)):
-                    rr = dns_data.an[i]
-                    if isinstance(rr, DNSRR):
-                        try:
-                            rr_name = rr.rrname.decode(errors='ignore').rstrip('.')
-                        except Exception:
-                            rr_name = str(rr.rrname)
+                for rr in self._dns_answers(dns_data):
+                    try:
+                        rr_name = rr.rrname.decode(errors='ignore').rstrip('.')
+                    except Exception:
+                        rr_name = str(rr.rrname)
 
-                        rsp_msg = f'\tDNS response: {rr_name} -> {rr.rdata}'
-                        console_info(rsp_msg)
-                        log(dns_queries_log, rsp_msg)
+                    rsp_msg = f'\tDNS response: {rr_name} -> {rr.rdata}'
+                    console_info(rsp_msg)
+                    log(dns_queries_log, rsp_msg)
 
-                        responses += 1
+                    responses += 1
 
         return {'queries': queries, 'responses': responses}
 
     def dns_traffic_volume(self, dns_traffic_log) -> tuple[int, defaultdict[str, int]]:
-        """Count DNS query packets by IPv4 source and log high-volume sources.
+        """Count DNS query packets by IP source and log high-volume sources.
 
         A source is high-volume when its count is greater than
         ``DNS_QUERY_THRESHOLD``. Returns the source count and a mapping of
@@ -145,8 +161,17 @@ class Analyser:
         suspicious_count = 0
 
         for packet in self.packets:
-            if packet.haslayer(DNS) and packet[DNS].qd and packet[DNS].qr == 0:
-                dns_queries[packet[IP].src] += 1
+            if not packet.haslayer(DNS):
+                continue
+
+            dns_data = packet[DNS]
+            if not (dns_data.qd and dns_data.qr == 0):
+                continue
+
+            addresses = self._ip_addresses(packet)
+            if addresses is not None:
+                source_ip, _ = addresses
+                dns_queries[source_ip] += 1
 
         for ip, count in dns_queries.items():
             if count > self.DNS_QUERY_THRESHOLD:
@@ -158,18 +183,21 @@ class Analyser:
 
         return suspicious_count, dns_queries
 
-    def dns_ttl(self, dns_ttl_log: str, threshold=300) -> int:
+    def dns_ttl(self, dns_ttl_log: str, threshold: int | None = 300) -> int:
         """Log DNS answer records whose TTL is below the threshold.
 
         Returns the number of matching answer records.
         """
+        if threshold is None:
+            threshold = self.DNS_TTL_THRESHOLD
+
         found = 0
 
         for packet in self.packets:
             if packet.haslayer(DNS) and packet[DNS].an and packet[DNS].qr == 1:
                 for answer in packet[DNS].an:
                     if isinstance(answer, DNSRR):
-                        if answer.ttl < (threshold or self.DNS_TTL_THRESHOLD):
+                        if answer.ttl < threshold:
                             msg = f'Short TTL: {answer.rrname.decode(errors="ignore")} -> TTL: {answer.ttl}'
                             console_info(msg)
                             log(dns_ttl_log, msg)
@@ -204,11 +232,16 @@ class Analyser:
 
         return nxdomain_count
 
-    def dns_query_names(self, dns_qry_names_log: str, threshold=20) -> int:
+    def dns_query_names(
+        self, dns_qry_names_log: str, threshold: int | None = 20
+    ) -> int:
         """Log DNS query names longer than the configured character limit.
 
         Returns the number of matching query packets.
         """
+        if threshold is None:
+            threshold = self.DNS_QUERY_NAME_THRESHOLD
+
         large_names = 0
 
         for packet in self.packets:
@@ -223,7 +256,7 @@ class Analyser:
                 except Exception:
                     qname = str(dns_data[DNSQR].qname)
 
-                if len(qname) > (threshold or self.DNS_QUERY_NAME_THRESHOLD):
+                if len(qname) > threshold:
                     msg = f'Large query name: {qname}, length: {len(qname)}'
                     console_info(msg)
                     log(dns_qry_names_log, msg)
@@ -268,51 +301,53 @@ class Analyser:
         return found_tlds
 
     def dns_req_resp_correlation(self, correlation_log: str) -> int:
-        """Log IP packets matching addresses from captured DNS responses."""
-        packets = list(self.packets)  # Careful, in memory!
-        resolved_ips = defaultdict(set)
+        """Log traffic to resolved addresses captured after DNS responses."""
+        packets = list(self.packets)
+        resolved_ips: defaultdict[str, dict[str, int]] = defaultdict(dict)
 
-        for packet in packets:
+        for index, packet in enumerate(packets):
             if not packet.haslayer(DNS):
                 continue
 
             dns_data = packet[DNS]
 
-            if dns_data.an and dns_data.qr == 1:  # Check response layer
-                client_ip = None
-                # Client's IP is dns packet's destination
-                client_ip = packet[IP].dst
+            if dns_data.an and dns_data.qr == 1:
+                addresses = self._ip_addresses(packet)
+                if addresses is None:
+                    continue
+                _, client_ip = addresses
 
-                for i in range(int(dns_data.ancount or 0)):
-                    answer = dns_data.an[i]
-                    if isinstance(answer, DNSRR):
-                        if answer.type in (1, 28):  # Only consider A and AAAA records
-                            resolved_ip = answer.rdata
-
-                            if client_ip:
-                                resolved_ips[client_ip].add(resolved_ip)
+                for answer in self._dns_answers(dns_data):
+                    if answer.type in (1, 28):
+                        resolved_ip = str(answer.rdata)
+                        previous_index = resolved_ips[client_ip].get(resolved_ip)
+                        if previous_index is None or index < previous_index:
+                            resolved_ips[client_ip][resolved_ip] = index
 
         found = 0
 
-        for packet in packets:
-            if not packet.haslayer(IP):
+        for index, packet in enumerate(packets):
+            addresses = self._ip_addresses(packet)
+            if addresses is None:
                 continue
 
-            src_ip = packet[IP].src
-            dst_ip = packet[IP].dst
+            src_ip, dst_ip = addresses
+            response_index = resolved_ips.get(src_ip, {}).get(dst_ip)
 
-            if dst_ip in resolved_ips.get(src_ip, set()):
-                found += 1
+            if response_index is None or index <= response_index:
+                continue
 
-                if packet.haslayer(TCP):
-                    protocol = 'TCP'
-                elif packet.haslayer(UDP):
-                    protocol = 'UDP'
-                else:
-                    protocol = 'IP'
+            found += 1
 
-                msg = f'{src_ip} -> {dst_ip} Protocol: {protocol}'
-                log(correlation_log, msg)
+            if packet.haslayer(TCP):
+                protocol = 'TCP'
+            elif packet.haslayer(UDP):
+                protocol = 'UDP'
+            else:
+                protocol = 'IP'
+
+            msg = f'{src_ip} -> {dst_ip} Protocol: {protocol}'
+            log(correlation_log, msg)
 
         return found
 
@@ -327,7 +362,11 @@ class Analyser:
         clients_by_server = defaultdict(set)  # Clients querying each server
 
         for packet in self.packets:
-            if not packet.haslayer(DNS) or not packet.haslayer(IP):
+            if not packet.haslayer(DNS):
+                continue
+
+            addresses = self._ip_addresses(packet)
+            if addresses is None:
                 continue
 
             dns_data = packet[DNS]
@@ -341,8 +380,7 @@ class Analyser:
                     if not is_dns_port:
                         continue
 
-                server_ip = packet[IP].dst
-                client_ip = packet[IP].src
+                client_ip, server_ip = addresses
 
                 queries_by_server[server_ip] += 1
                 clients_by_server[server_ip].add(client_ip)
@@ -408,19 +446,14 @@ class Analyser:
             if not (dns_layer.an and dns_layer.qr == 1):
                 continue
 
-            for i in range(int(dns_layer.ancount or 0)):
-                rr = dns_layer.an[i]
-
-                if not isinstance(rr, DNSRR):
-                    continue
-
+            for rr in self._dns_answers(dns_layer):
                 if rr.type not in (1, 28):
                     continue  # A, AAAA records only
 
                 try:
                     domain = rr.rrname.decode(errors='ignore').rstrip('.').lower()
-                except Exception:
-                    domain = str(rr.rrname.decode).lower()
+                except (AttributeError, UnicodeError):
+                    domain = str(rr.rrname).rstrip('.').lower()
 
                 timestamp = float(getattr(packet, 'time', 0.0))
                 ip = str(rr.rdata)
@@ -439,7 +472,7 @@ class Analyser:
 
             # Stats for the whole capture
             all_ips = {ip for _, ip, _ in items}
-            all_ttls = {ttl for *_, ttl in items if ttl is not None}
+            all_ttls = [ttl for *_, ttl in items if ttl is not None]
 
             median_ttl = statistics.median(all_ttls) if all_ttls else None
             is_short_ttl = median_ttl is not None and median_ttl < ttl_threshold
@@ -494,7 +527,8 @@ class Analyser:
 
         return flagged
 
-    def _is_private_ip(self, ip: str) -> bool:
+    @staticmethod
+    def _is_private_ip(ip: str) -> bool:
         try:
             return ipaddress.ip_address(ip).is_private
         except Exception:

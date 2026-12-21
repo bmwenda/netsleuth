@@ -17,20 +17,20 @@ class Detector:
         self.packets = packets
 
     def tcp_flags_scan(self, tcp_scan_log_file: str) -> int:
-        """Log TCP packets with only SYN or only FIN set, and return their count."""
+        """Log TCP packets with SYN or FIN set without ACK, and return their count."""
         suspicious_flags = 0
         for i, packet in enumerate(self.packets, start=1):
             if packet.haslayer(TCP):
                 flags = packet[TCP].flags
 
-                if flags == 0x02:  # SYN only
+                if flags & 0x02 and not flags & 0x10: # SYN only
                     time_stamp = iso_ts_from_packet(packet)
                     msg = (
                         f'[{time_stamp}] frame={i} SYN without ACK: {packet.summary()}'
                     )
                     log(tcp_scan_log_file, msg)
                     suspicious_flags += 1
-                elif flags == 0x01:  # FIN only
+                elif flags & 0x01 and not flags & 0x10: # FIN only
                     time_stamp = iso_ts_from_packet(packet)
                     msg = (
                         f'[{time_stamp}] frame={i} FIN without ACK: {packet.summary()}'
@@ -65,10 +65,10 @@ class Detector:
     def repeated_connections(
         self, repeated_conns_log_file: str, conns_threshold=10
     ) -> int:
-        """Log TCP source/destination/port groups above the packet threshold.
+        """Log TCP SYN attempts by source/destination/port above the threshold.
 
-        Returns the number of distinct connection tuples whose packet count is
-        greater than ``conns_threshold``.
+        Returns the number of distinct connection tuples whose SYN-attempt
+        count is greater than ``conns_threshold``.
         """
         stats: dict = defaultdict(
             lambda: {
@@ -84,6 +84,10 @@ class Detector:
         # Add a key in stats to track (src_ip, dst_ip, port) and connection attempts
         for i, packet in enumerate(self.packets, start=1):
             if packet.haslayer(IP) and packet.haslayer(TCP):
+                flags = packet[TCP].flags
+                if not flags & 0x02 or flags & 0x10:
+                    continue
+
                 src_ip = packet[IP].src
                 dst_ip = packet[IP].dst
                 dst_port = packet[TCP].dport
@@ -105,7 +109,7 @@ class Detector:
                     f'[{stat["first_timestamp"]}..{stat["last_timestamp"]}] '
                     f'frames={stat["first_frame"]}..{stat["last_frame"]} '
                     f'Repeated connection attempts: {src_ip} -> {dst_ip}:{dst_port} '
-                    f'({stat["count"]} packets)'
+                    f'({stat["count"]} SYN packets)'
                 )
                 log(repeated_conns_log_file, msg)
                 repeated_attempts += 1
