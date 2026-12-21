@@ -6,8 +6,9 @@ import statistics
 from typing import Any, Dict, Iterable
 
 import chardet
+from scapy.layers.dns import DNS, DNSQR, DNSRR
+from scapy.layers.inet import IP, TCP, UDP
 from scapy.packet import Packet
-from scapy.all import DNS, DNSRR, IP, TCP, UDP
 
 from netsleuth.utils.console_print import console_info
 from netsleuth.utils.helpers import decode_payload
@@ -16,11 +17,12 @@ from netsleuth.utils.logger import log
 
 # TODO:
 """
-1. Standardise scapy functions to use modules, eg haslayer(DNS)
+1. [x] Standardise Scapy layer access to use layer classes
 2. All functions to have accurate docstrings
 3. Standardise formatting, styles etc
 4. Check for obvious and critical bugs
 5. Code improvements, diomatic python etc
+6. Remove unwanted code
 """
 
 class Analyser():
@@ -48,16 +50,16 @@ class Analyser():
         for i, packet in enumerate(self.packets):
             total += 1
 
-            if packet.haslayer('IP') and (packet.haslayer('TCP') or packet.haslayer('UDP')):
+            if packet.haslayer(IP) and (packet.haslayer(TCP) or packet.haslayer(UDP)):
                 pkt_timestamp = iso_ts_from_packet(packet)
-                src_ip, dst_ip = packet['IP'].src, packet['IP'].dst
+                src_ip, dst_ip = packet[IP].src, packet[IP].dst
 
-                if packet.haslayer('TCP'):
+                if packet.haslayer(TCP):
                     proto = 'TCP'
-                    l4_attrs = packet['TCP']
+                    l4_attrs = packet[TCP]
                 else:
                     proto = 'UDP'
-                    l4_attrs = packet['UDP']
+                    l4_attrs = packet[UDP]
 
                 dst_port = getattr(l4_attrs, 'dport', None)
                 src_port = getattr(l4_attrs, 'sport', None)
@@ -81,16 +83,16 @@ class Analyser():
         responses = 0
 
         for packet in self.packets:
-            if not packet.haslayer('DNS'):
+            if not packet.haslayer(DNS):
                 continue
 
-            dns_data = packet['DNS']
+            dns_data = packet[DNS]
 
             if dns_data.qd and dns_data.qr == 0: # A readable DNS query
                 try:
-                    qname = dns_data['DNSQR'].qname.decode(errors="ignore").rstrip(".")
+                    qname = dns_data[DNSQR].qname.decode(errors="ignore").rstrip(".")
                 except Exception:
-                    qname = str(dns_data['DNSQR'].qname)
+                    qname = str(dns_data[DNSQR].qname)
 
                 qry_msg = f"DNS query: {qname}"
                 console_info(qry_msg)
@@ -122,7 +124,7 @@ class Analyser():
         suspicious_count = 0
 
         for packet in self.packets:
-            if packet.haslayer('DNS') and packet['DNS'].qd and packet['DNS'].qr == 0:
+            if packet.haslayer(DNS) and packet[DNS].qd and packet[DNS].qr == 0:
                 dns_queries[packet[IP].src] += 1
 
         for ip, count in dns_queries.items():
@@ -140,8 +142,8 @@ class Analyser():
         found = 0
 
         for packet in self.packets:
-            if packet.haslayer('DNS') and packet['DNS'].an and packet['DNS'].qr == 1:
-                for answer in packet['DNS'].an:
+            if packet.haslayer(DNS) and packet[DNS].an and packet[DNS].qr == 1:
+                for answer in packet[DNS].an:
                     if isinstance(answer, DNSRR):
                         if answer.ttl < (threshold or self.DNS_TTL_THRESHOLD):
                             msg = f"Short TTL: {answer.rrname.decode(errors='ignore')} -> TTL: {answer.ttl}"
@@ -156,15 +158,15 @@ class Analyser():
         nxdomain_count = 0
 
         for packet in self.packets:
-            if not packet.haslayer('DNS'): continue
+            if not packet.haslayer(DNS): continue
 
-            dns_data = packet['DNS']
+            dns_data = packet[DNS]
 
             if dns_data.qd and dns_data.qr == 1 and dns_data.rcode == 3: # rcode 3 is nx domain response
                 try:
-                    qname = dns_data['DNSQR'].qname.decode(errors='ignore').rstrip('.')
+                    qname = dns_data[DNSQR].qname.decode(errors='ignore').rstrip('.')
                 except Exception:
-                    qname = str(dns_data['DNSQR'].qname)
+                    qname = str(dns_data[DNSQR].qname)
 
                 msg = f"NXDomain: {qname}"
                 console_info(msg)
@@ -178,15 +180,15 @@ class Analyser():
         large_names = 0
 
         for packet in self.packets:
-            if not packet.haslayer('DNS'): continue
+            if not packet.haslayer(DNS): continue
 
-            dns_data = packet['DNS']
+            dns_data = packet[DNS]
 
             if dns_data.qr == 0 and dns_data.qd:
                 try:
-                    qname = dns_data['DNSQR'].qname.decode(errors='ignore').rstrip('.')
+                    qname = dns_data[DNSQR].qname.decode(errors='ignore').rstrip('.')
                 except Exception:
-                    qname = str(dns_data['DNSQR'].qname)
+                    qname = str(dns_data[DNSQR].qname)
 
                 if len(qname) > (threshold or self.DNS_QUERY_NAME_THRESHOLD):
                     msg = f"Large query name: {qname}, length: {len(qname)}"
@@ -203,15 +205,15 @@ class Analyser():
         watched_tlds = uncommon_tlds | self.UNCOMMON_TLDS
 
         for packet in self.packets:
-            if not packet.haslayer('DNS'): continue
+            if not packet.haslayer(DNS): continue
 
-            dns_data = packet['DNS']
+            dns_data = packet[DNS]
 
             if dns_data.qd and dns_data.qr == 0:
                 try:
-                    qname = dns_data['DNSQR'].qname.decode(errors='ignore').rstrip('.')
+                    qname = dns_data[DNSQR].qname.decode(errors='ignore').rstrip('.')
                 except Exception:
-                    qname = str(dns_data['DNSQR'].qname).rstrip('.')
+                    qname = str(dns_data[DNSQR].qname).rstrip('.')
 
                 if not qname: continue
 

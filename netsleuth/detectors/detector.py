@@ -2,7 +2,9 @@ from collections import defaultdict
 from typing import Iterator
 
 import manuf
-from scapy.all import Ether, Packet
+from scapy.layers.inet import IP, TCP
+from scapy.layers.l2 import Ether
+from scapy.packet import Packet
 
 from netsleuth.utils.iso_timestamp import iso_ts_from_packet
 from netsleuth.utils.logger import log
@@ -19,8 +21,8 @@ class Detector():
         """
         suspicious_flags = 0
         for i, packet in enumerate(self.packets, start=1):
-            if packet.haslayer('TCP'):
-                flags = packet['TCP'].flags
+            if packet.haslayer(TCP):
+                flags = packet[TCP].flags
 
                 if flags == 0x02: # SYN only
                     time_stamp = iso_ts_from_packet(packet)
@@ -63,10 +65,10 @@ class Detector():
 
         # Add a key in stats to track (src_ip, dst_ip, port) and connection attempts
         for i, packet in enumerate(self.packets, start=1):
-            if packet.haslayer('IP') and packet.haslayer('TCP'):
-                src_ip = packet['IP'].src
-                dst_ip = packet['IP'].dst
-                dst_port = packet['TCP'].dport
+            if packet.haslayer(IP) and packet.haslayer(TCP):
+                src_ip = packet[IP].src
+                dst_ip = packet[IP].dst
+                dst_port = packet[TCP].dport
                 key = (src_ip, dst_ip, dst_port)
 
                 stat = stats[key]
@@ -98,8 +100,8 @@ class Detector():
         busy_count = 0
 
         for packet in self.packets:
-            if packet.haslayer('IP') and packet.haslayer('TCP'):
-                ip_traffic[packet['IP'].src].append((packet['TCP'].dport, packet['TCP'].time))
+            if packet.haslayer(IP) and packet.haslayer(TCP):
+                ip_traffic[packet[IP].src].append((packet[TCP].dport, packet[TCP].time))
 
         for ip, traffic in ip_traffic.items():
             traffic_times = [float(timestamp) for _, timestamp in traffic]
@@ -122,8 +124,8 @@ class Detector():
         suspicious_ports = 0
 
         for packet in self.packets:
-            if packet.haslayer('IP') and packet.haslayer('TCP'):
-                ip_traffic[packet['TCP'].dport].append((packet['IP'].src, packet.time))
+            if packet.haslayer(IP) and packet.haslayer(TCP):
+                ip_traffic[packet[TCP].dport].append((packet[IP].src, packet.time))
 
         for port, traffic in ip_traffic.items():
             unique_ips = {ip for ip, _ in traffic}

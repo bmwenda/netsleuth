@@ -2,7 +2,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Dict, Iterable
 
-from scapy.all import IP, TCP, UDP
+from scapy.layers.inet import ICMP, IP, TCP, UDP
 from scapy.packet import Packet
 
 from netsleuth.reporters.reporter import Reporter
@@ -85,15 +85,15 @@ class Metadata():
         result = ''
 
         for pkt in self.packets:
-            if not pkt.haslayer('IP'): continue
+            if not pkt.haslayer(IP): continue
 
             total_ip += 1
 
-            if pkt.haslayer('TCP'):
+            if pkt.haslayer(TCP):
                 protocols['TCP'] += 1
-            elif pkt.haslayer('UDP'):
+            elif pkt.haslayer(UDP):
                 protocols['UDP'] += 1
-            elif pkt.haslayer('ICMP'):
+            elif pkt.haslayer(ICMP):
                 protocols['ICMP'] += 1
             else:
                 protocols['other'] += 1
@@ -119,10 +119,10 @@ class Metadata():
         dest: Counter[str] = Counter()
 
         for pkt in self.packets:
-            if not pkt.haslayer('IP'): continue
+            if not pkt.haslayer(IP): continue
 
-            src[pkt['IP'].src] += 1
-            dest[pkt['IP'].dst] += 1
+            src[pkt[IP].src] += 1
+            dest[pkt[IP].dst] += 1
 
         formatted_lines = []
         formatted_lines.append(f"Top {self.TOP_K_SERVERS} Source IPs (busiest senders)")
@@ -142,10 +142,10 @@ class Metadata():
         result = []
 
         for pkt in self.packets:
-            if pkt.haslayer('TCP'):
-                dst_ports[pkt['TCP'].dport] += 1
-            elif pkt.haslayer('UDP'):
-                dst_ports[pkt['UDP'].dport] += 1
+            if pkt.haslayer(TCP):
+                dst_ports[pkt[TCP].dport] += 1
+            elif pkt.haslayer(UDP):
+                dst_ports[pkt[UDP].dport] += 1
 
         result.append(f"Top {self.TOP_K_PORTS} destination ports")
 

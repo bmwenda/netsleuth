@@ -1,6 +1,7 @@
 from typing import Iterator
 
-from scapy.all import PcapReader, Packet
+from scapy.packet import Packet
+from scapy.utils import PcapReader
 
 
 def read_packets(file: str) -> Iterator[Packet]:

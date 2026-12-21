@@ -57,10 +57,6 @@ Examples:
     netsleuth analyse dns query-names capture.pcap
 """
 
-# TODO
-"""
-- [x] Coding style improvements
-"""
 
 import csv
 from pathlib import Path
