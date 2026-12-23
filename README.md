@@ -52,3 +52,7 @@ netsleuth pcap summary capture.pcap
 
 ### Licence
 MIT [License](./LICENSE).
+
+### Samples
+<img width="882" height="955" alt="Screenshot 2026-12-23 at 11 36 45" src="https://github.com/user-attachments/assets/147bbb9d-f747-4dc4-8b50-eb7ca587fed0" />
+
